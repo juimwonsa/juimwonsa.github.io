@@ -1,0 +1,140 @@
+---
+title: '오늘의 IT 소식: 패치 후에도 열려 있던 Drupal 설치 마법사, Microsoft Store의 Electron 앱이 심은 Vinci RAT, 공식 배포판이 오염된 Q-Dir·DesktopOK, 1월이면 절반이 지원 끝난 PHP를 쓰는 WordPress'
+date: '2026-11-30'
+tags: ['IT-News', 'Security', 'Supply-Chain', 'Electron', 'Backend', 'Web', 'Open-Source']
+draft: false
+summary: '첫 패치 뒤에도 남아 있던 Drupal 설치 마법사 취약점(CVE-2026-136716)이 실제 공격에 쓰이고 있고, Microsoft Store에 올라온 Electron 앱과 공식 사이트의 Q-Dir·DesktopOK 설치 파일이 원격 접속 악성코드를 퍼뜨린 사례가 나왔습니다. 2027년 1월이면 WordPress 사이트 절반 이상이 지원 종료된 PHP 위에서 돌게 된다는 분석도 함께 봅니다.'
+---
+
+월요일 소식은 "믿을 만한 곳에서 받았다"는 안도감을 다시 생각하게 합니다. 공식 패치를 적용한 사이트, 공식 스토어의 앱, 공식 홈페이지의 설치 파일이 모두 이번 주말 사이 공격 경로로 확인됐습니다. 마지막으로, 공식 지원이 끝난 런타임 위에서 돌아가는 웹이 얼마나 많은지 보여 주는 숫자도 정리합니다.
+
+> 이번 글은 Drupal 공지문, AhnLab ASEC 보고서 원문을 직접 열지 못해 이를 인용한 보안 매체와 분석 글을 기준으로 작성했습니다. eSentire 보고서는 원문을 확인했습니다. 버전 번호는 참고 자료의 공식 공지에서 한 번 더 확인하시길 권합니다.
+
+## 1. Drupal 설치 마법사 탈취 2탄: CVE-2026-136716, 실제 공격 중
+
+**무엇인가요?**
+
+Drupal 보안팀이 11월 25일 SA-CORE-2026-019(CVE-2026-136716)를 공개했습니다. 일주일 전인 11월 18일에 나온 SA-CORE-2026-017(CVE-2026-132165, 일명 Fail2Install)은 남아 있는 `install.php`를 통해 사이트를 장악하는 문제였는데, 그 첫 패치를 적용한 뒤에도 일부 사이트가 여전히 같은 경로로 뚫릴 수 있었다는 것이 이번 공지의 핵심입니다. Drupal은 두 취약점 모두 실제 공격에 쓰이고 있다고 밝혔고, CISA는 11월 27일 CVE-2026-136716을 KEV(실제 악용 취약점 목록)에 추가했습니다. 미국 연방 기관의 조치 기한은 바로 오늘, 11월 30일입니다.
+
+**핵심 내용**
+
+- **누가 영향을 받나요?** 설치가 "특이하거나 덜 끝난 상태"로 남은 사이트입니다. 관리자 화면에서는 정상으로 보여도, 내부 상태 값이 설치 완료로 기록되지 않아 설치 마법사가 여전히 요청을 받아 주는 경우입니다. Drupal은 `install.php` 접근을 제대로 막아 둔 사이트는 영향이 없다고 설명합니다.
+- **고쳐진 버전**: 10.6.23, 11.3.23, 11.4.14입니다. 11.2.x 이하와 10.5.x 이하, Drupal 8·9는 지원이 끝나 패치가 나오지 않습니다.
+- **코드만 바꿔서는 부족합니다.** 새 버전에는 설치 완료 상태를 다시 기록하는 post-update 훅이 들어 있어, 업그레이드 후 `update.php`나 `drush updatedb`를 실제로 돌려야 저장된 상태가 바뀐다고 분석 글들은 설명합니다.
+- **이미 털린 사이트는 멀쩡해 보일 수 있습니다.** 공격자가 사이트를 장악한 뒤에는 더 이상 취약한 상태로 보이지 않을 수 있다는 점을 Drupal이 직접 경고했습니다. 피해 규모나 침해 지표는 아직 공개되지 않았습니다.
+
+**대응 방법**
+
+```bash
+# 1) 패치 버전으로 올린 뒤 업데이트 훅과 캐시 재생성까지 실행
+composer update "drupal/core-*" --with-all-dependencies
+drush updatedb -y && drush cache:rebuild
+
+# 2) 설치 상태 확인 (install_task 값이 done 이어야 함)
+drush state:get install_task
+```
+
+```nginx
+# 3) 패치 여부와 상관없이 설치 마법사 경로는 웹 서버에서 막기
+location ^~ /core/install.php {
+  return 404;
+}
+```
+
+- 관리자 계정(user 1)의 이메일이 내 것인지 확인하고, 비밀번호를 재설정하는 것을 고려합니다.
+- 11월 18일 이후 `install.php`로 들어온 요청, 특히 POST 요청이 있었는지 접근 로그를 확인합니다.
+- 침해가 의심되면 패치만으로 끝내지 말고, 사건 이전 백업에서 복원하고 DB 자격 증명과 `settings.php`의 해시 솔트를 교체합니다.
+
+**개발자에게 왜 중요한가요?**
+
+Drupal을 직접 쓰지 않더라도 교훈은 같습니다. "설치 마법사", "초기 설정 페이지", "관리자 생성 엔드포인트"처럼 처음 한 번만 쓰는 경로는 배포 후에도 그대로 살아 있기 쉽습니다. Node.js나 Firebase 기반 서비스에서도 초기 시드 API, 개발용 관리자 라우트가 운영 환경에 남아 있지 않은지 점검해 볼 만합니다.
+
+## 2. Microsoft Store에 올라온 Electron 앱 Setup Assistant, Vinci RAT를 내려받다
+
+**무엇인가요?**
+
+보안 기업 eSentire가 11월 24일, Microsoft Store에 정식으로 등록된 앱 "Setup Assistant"(게시자 ETPS Ltd.)가 원격 접속 트로이목마 Vinci RAT를 설치하는 통로로 쓰였다고 발표했습니다. 이 앱은 Electron으로 만들어졌고, Store 정보상 2026년 6월 1일부터 배포됐습니다.
+
+**핵심 내용**
+
+- **유입 경로**: 사용자가 캡처 도구를 검색하다가 가짜 "Snipping Tool" 사이트로 들어가 설치 파일을 받습니다. 이 파일은 Microsoft가 서명한 Store 설치 프로그램이라 의심을 덜 받고, 실행하면 Store에서 Setup Assistant를 설치합니다.
+- **Electron 앱의 역할**: 앱의 `main.js`는 Obfuscator.io로 심하게 난독화돼 있고, 명령 서버에서 JavaScript나 PowerShell을 받아 실행할 수 있습니다. 다운로드 폴더에 Teams나 Adobe Reader 설치 파일이 생기는지도 감시합니다.
+- **2단계 공격**: 10분마다 PowerShell을 실행하는 예약 작업을 만들고, 그 스크립트가 백신 검사 인터페이스(AMSI)를 무력화한 뒤 Vinci RAT를 내려받습니다. Vinci RAT는 약 800줄짜리 PowerShell로, 원격 셸, 보안 제품 탐지, 실행 파일·DLL·셸코드 실행 기능을 갖췄습니다.
+- **Microsoft의 반응**: eSentire가 Store 신고 양식으로 알렸지만, Microsoft는 약관 위반이 아니라고 답했다고 합니다. eSentire는 Microsoft 자체의 악성 앱 기준에 맞지 않는 판단이라고 반박했습니다. 앱이 현재 내려갔는지는 보도마다 확인되지 않습니다.
+
+**개발자에게 왜 중요한가요?**
+
+Electron 개발자에게는 꽤 불편한 사례입니다. "스토어 심사를 통과한 Electron 앱"이라는 사실이 안전을 보장하지 않으며, 원격에서 스크립트를 받아 실행하는 구조만 있으면 앱 자체는 평범해 보여도 언제든 악성 행위를 시작할 수 있습니다. 반대로 내 Electron 앱이 원격 코드를 받아 `eval`하거나 셸을 띄우는 기능을 갖고 있다면, 보안 제품과 사용자 눈에는 이번 사례와 똑같이 보일 수 있다는 뜻이기도 합니다.
+
+**점검할 것**
+
+- 회사 PC라면 Group Policy, AppLocker, WDAC, Intune 등으로 Store 앱 설치를 허용 목록 방식으로 제한하는 것을 검토합니다.
+- 검색 결과 광고나 리다이렉트로 들어간 다운로드 페이지는 공식 도메인인지 확인합니다.
+- 탐지 측면에서는 Store 앱이 PowerShell을 띄우는지, 인코딩된 PowerShell을 실행하는 예약 작업이 있는지가 좋은 신호입니다.
+- 내 Electron 앱은 원격 스크립트 실행 경로를 없애고, 업데이트는 서명 검증이 되는 공식 자동 업데이트 체계로만 받도록 합니다.
+
+## 3. 공식 홈페이지의 Q-Dir·DesktopOK 설치 파일에 Python RAT
+
+**무엇인가요?**
+
+Windows용 무료 유틸리티로 유명한 SoftwareOK의 파일 관리자 Q-Dir과 바탕화면 아이콘 배치 도구 DesktopOK의 공식 설치 파일이 악성코드가 심긴 버전으로 바뀌어 배포됐습니다. AhnLab ASEC가 약 2주 전부터 이어진 사용자 신고를 조사해 확인했고, 11월 27~28일 보안 매체들이 보도했습니다.
+
+**핵심 내용**
+
+- **오염이 확인된 버전**: Q-Dir 12.83.0.0, 12.84.0.0, 12.85.0.0과 DesktopOK 12.82.0.0, 12.85.0.0입니다. 단, 이 버전의 모든 파일이 감염된 것은 아니라고 합니다.
+- **새로 받은 사람뿐 아니라 업데이트한 사람도 대상**입니다. 설치 파일은 정상 개발자에게 발급된 인증서로 서명돼 있었습니다.
+- **동작**: 정상 프로그램을 실행해 의심을 피하면서, 뒤에서 7-Zip 실행 파일과 Python 런타임이 든 압축 파일을 내려받아 Python RAT를 띄웁니다. Microsoft Edge처럼 보이는 예약 작업으로 상주하고, 셸 명령과 Python 코드 실행, 파일 전송, 화면 캡처를 지원합니다. 1,206개에 이르는 보안 제품 프로세스 목록과 비교해 결과를 공격자에게 보냅니다.
+- **아직 모르는 것**: 설치 파일이 어떻게 바뀌었는지, 언제부터 배포됐는지는 확인되지 않았습니다. 개발자는 보도 시점까지 언론 문의에 답하지 않았습니다.
+
+**대응 방법**
+
+- 최근 두 프로그램을 설치하거나 업데이트했다면 버전과 관계없이 감염 가능성을 염두에 둡니다.
+- **프로그램을 지우거나 다시 설치해도 RAT는 남아 있을 수 있습니다.** 낯선 Python 설치 폴더, Edge를 사칭한 예약 작업, 알 수 없는 외부 통신을 확인합니다.
+- 다시 받을 때는 공식 다운로드 페이지에 공개된 SHA-256 값과 비교합니다.
+
+```powershell
+Get-FileHash .\내려받은_설치파일.exe -Algorithm SHA256
+```
+
+**개발자에게 왜 중요한가요?**
+
+"공식 사이트 + 정상 서명"이라는 두 가지 신뢰 신호가 동시에 무너진 사례입니다. 개발 PC에는 SSH 키, 클라우드 자격 증명, npm 토큰이 모여 있기 때문에, 작은 유틸리티 하나가 곧 회사 인프라로 들어가는 문이 될 수 있습니다. 직접 배포하는 데스크톱 앱이 있다면, 설치 파일 해시를 웹사이트와 별개의 채널(예: GitHub Releases)에도 공개해 두는 것이 사용자에게 검증 수단을 주는 방법입니다.
+
+## 4. 2027년 1월 1일, WordPress 사이트 절반 이상이 지원 끝난 PHP 위에
+
+**무엇인가요?**
+
+GeekNews에 11월 29일 소개된 Adam Greenough의 분석에 따르면, 이미 WordPress 사이트의 약 31%가 공식 지원이 끝난 PHP 버전을 쓰고 있습니다. PHP 8.2의 보안 지원이 올해 말로 끝나기 때문에, 지금 분포가 그대로라면 2027년 1월 1일에는 그 비율이 약 53%로 올라갑니다.
+
+**핵심 내용**
+
+- **현재 분포**: WordPress.org 통계 기준 PHP 8.3이 28.3%, 8.2가 22.1%, 그리고 지원이 끝난 지 4년이 지난 7.4가 여전히 13.9%를 차지합니다.
+- **지원 일정**: PHP 8.2는 올해 말, 8.3은 2027년 말, 8.4는 2028년 말, 8.5는 2029년 말, 11월 19일 출시된 8.6은 2030년 말까지 보안 지원을 받습니다.
+- **올해 특히 아팠던 이유**: 10월의 PHP2Shell 사태 때는 예외적으로 7.4·8.0·8.1에도 최소 백포트가 나왔지만, 11월 19일 보안 릴리스는 8.2~8.5만 고쳤습니다. 지원이 끝난 버전은 이제 정말로 패치가 오지 않는다는 뜻입니다.
+- **플러그인도 움직이고 있습니다.** Contact Form 7 6.2는 최소 요구 버전을 PHP 8.3으로 올렸고, 내년 2월 예정인 WooCommerce 11.6은 PHP 8.1 이상을 요구합니다.
+
+**개발자에게 왜 중요한가요?**
+
+WordPress를 직접 운영하지 않더라도, 클라이언트 사이트나 회사 마케팅 페이지가 WordPress인 경우는 흔합니다. 호스팅 업체가 알아서 올려 주겠거니 하고 넘어가기 쉬운 영역이라, 연말 전에 사용 중인 PHP 버전을 한 번 확인해 두는 것이 좋습니다. Node.js 쪽에서도 같은 일이 반복됩니다. LTS 종료 일정을 CI의 엔진 버전 경고나 `engines` 필드로 관리하지 않으면, 어느 날 "패치가 나오지 않는 런타임"에서 서비스가 돌고 있게 됩니다.
+
+**주의할 점**
+
+53%라는 수치는 "남은 한 달 동안 아무도 업그레이드하지 않는다"는 가정 아래 계산한 값입니다. 실제로는 그보다 낮을 가능성이 크지만, 방향성 자체는 분명합니다.
+
+## 마무리
+
+오늘의 한 줄은 "출처가 공식이라는 것은 시작점일 뿐, 검증의 끝이 아니다"입니다. 패치를 적용했어도 상태가 남아 있을 수 있고, 스토어 심사를 통과한 앱도, 서명된 설치 파일도 바뀔 수 있습니다. 결국 해시를 확인하고, 쓰지 않는 경로를 닫고, 지원이 끝난 런타임에서 내려오는 습관이 가장 확실한 방어입니다.
+
+## 참고 자료
+
+- [Drupal SA-CORE-2026-019 공지](https://www.drupal.org/sa-core-2026-019)
+- [The Hacker News: Drupal Warns of New Highly Critical Site Takeover Vulnerability](https://thehackernews.com/2026/11/drupal-warns-of-new-highly-critical.html)
+- [Hive Security: Drupal CVE-2026-136716 분석](https://hivesecurity.gitlab.io/blog/drupal-cve-2026-136716-installer-takeover/)
+- [Drupal 문서: 설치 마법사(install.php) 보호하기](https://www.drupal.org/docs/administering-a-drupal-site/security-in-drupal/securing-the-installer-installphp)
+- [eSentire: Vinci RAT Delivered Through a Malicious Microsoft Store App](https://www.esentire.com/blog/vinci-rat-lives-in-the-microsoft-store)
+- [The Hacker News: Microsoft Store App Found Delivering Vinci RAT](https://thehackernews.com/2026/11/microsoft-store-app-found-delivering.html)
+- [BleepingComputer: Q-Dir and DesktopOK Windows utilities compromised to push Python RAT](https://www.bleepingcomputer.com/news/security/q-dir-and-desktopok-windows-utilities-compromised-to-push-python-rat/)
+- [AhnLab ASEC 보고서](https://asec.ahnlab.com/en/96827/)
+- [GeekNews: WordPress 사이트 절반 이상이 2027년 1월까지 공식 지원이 끝나는 PHP를 사용](https://news.hada.io/topic?id=38053)
+- [Adam Greenough: WordPress PHP versions](https://adamgreenough.net/blog/wordpress-php-versions/)
+- [PHP 지원 버전 일정](https://www.php.net/supported-versions.php)
