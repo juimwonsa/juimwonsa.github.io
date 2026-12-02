@@ -1,0 +1,156 @@
+---
+title: '오늘의 IT 소식: Claude가 찾은 격자 암호 양자 알고리즘과 여전히 안전한 ML-KEM, AWS 오픈 웨이트 모델 Amazon Ergo, Athena에 들어간 DuckDB와 DuckDB Scales, Astral의 Python 타입 체커 ty 1.0'
+date: '2026-12-02'
+tags: ['IT-News', 'Security', 'AI', 'AI-Agent', 'AWS', 'Database', 'Backend', 'Python', 'Tools', 'Open-Source']
+draft: false
+summary: 'Anthropic이 Claude가 찾아낸 격자 암호 관련 수학 논문 네 편을 공개했고, Cloudflare와 CIRG는 ML-KEM·ML-DSA가 여전히 안전하다고 평가했습니다. re:Invent에서는 AWS 첫 오픈 웨이트 모델 Amazon Ergo와 DuckDB 기반 Athena·DuckDB Scales가 공개됐고, Astral은 Python 타입 체커 ty 1.0을 내놓았습니다.'
+---
+
+12월 둘째 날 소식은 "숫자를 어떻게 읽느냐"가 공통 주제입니다. 양자 알고리즘이 격자 암호를 "준다항 시간"에 푼다는 제목은 무섭게 들리지만, 실제 비용을 계산하면 은하계 규모가 나옵니다. AWS는 1조 파라미터가 넘는 모델을 공개했지만 실제로 계산에 쓰이는 파라미터는 그보다 훨씬 적고, DuckDB는 "한 대로 충분하다"는 철학을 유지한 채 여러 대로 확장하는 길을 열었습니다. 마지막으로 Python 진영에서는 Rust로 만든 타입 체커가 1.0에 도달했습니다.
+
+> 격자 암호 항목은 Cloudflare의 공식 분석 글과 논문 저장소를 정리한 기사를 기준으로 썼고, Anthropic 공식 블로그 글은 직접 확인하지 못했습니다. Amazon Ergo는 AWS Bedrock 문서와 Hugging Face 모델 카드, DuckDB는 DuckDB 공식 블로그와 DuckLabs 보도자료, ty는 Astral 공식 블로그를 확인했습니다.
+
+## 1. Claude가 찾은 격자 암호 양자 알고리즘, 그래도 ML-KEM·ML-DSA는 안전
+
+**무엇인가요?**
+
+Anthropic이 11월 30일 격자(lattice) 기반 암호의 수학적 기초를 다룬 논문 네 편을 공개했습니다. 내부 연구용 Claude 모델이 찾아낸 결과라고 하며, 주요 정리는 Lean 4로 형식화해 함께 공개했습니다. 가장 주목받은 첫 번째 논문은 ML-KEM과 ML-DSA의 바탕이 되는 Module-LWE 문제를 양자 컴퓨터로 "준다항(quasi-polynomial) 시간"에 푸는 알고리즘을 제시합니다. 제목에 들어간 "galactic"이라는 단어가 이미 힌트입니다.
+
+**핵심 내용**
+
+- **이론적으로만 빠릅니다**: Cloudflare 분석에 따르면 이 속도 향상은 실제 표준이 쓰는 파라미터보다 훨씬 큰 규모에서만 나타납니다. 논문 자체의 추정을 적용하면 ML-DSA를 공격하는 비용이 2의 1,000제곱을 넘는데, 가장 작은 ML-DSA가 목표로 하는 보안 수준은 2의 128제곱입니다. 현재로선 고전적인 공격 방법이 오히려 훨씬 빠릅니다.
+- **하드웨어도 비현실적입니다**: 단순하게 구현하면 논리 큐비트가 수십억 개 필요합니다. 오늘날 장비는 수천 개 수준입니다. Cloudflare는 양자 컴퓨터가 등장하면 격자보다 RSA와 타원곡선이 먼저 무너질 가능성이 높다고 봅니다.
+- **검증 방식**: 주요 정리는 별도 가정 없이 Lean으로 서술됐고, Lean 커널과 독립 커널(nanoda) 양쪽에서 증명을 검사했습니다. 다만 일부 실행 시간 상한은 로그 인자만큼 논문과 차이가 있고, 각 Lean 명제가 논문 내용과 정확히 대응하는지는 독자가 확인하도록 남겨 두었다고 밝힙니다.
+- **전문가 평가**: Cloudflare와 암호 사고 검토 그룹 CIRG 모두 현재 NIST 표준을 위협하는 결과는 아니라고 평가했습니다. CIRG는 이를 점근적(asymptotic) 진전으로 규정했습니다.
+- 나머지 논문들은 LWE·SIS와 최악 경우 격자 문제 사이의 관계 등 이론적 토대를 다룹니다.
+
+**개발자에게 왜 중요한가요?**
+
+지금 운영 중인 시스템에서 급하게 고칠 것은 없습니다. 오히려 이번 일은 "AI가 암호 분석 속도를 바꾸고 있다"는 신호에 가깝습니다. Cloudflare는 AI가 시스템이 안전한지 여부를 바꾸는 것이 아니라, 정확한 보안 수준을 얼마나 빨리 이해하게 되느냐를 바꾼다고 정리했습니다. 실무적으로는 다음을 유지하면 됩니다.
+
+- 포스트 퀀텀(PQ) 전환은 계획대로 진행합니다. 지금 수집해 두고 나중에 해독하는 공격("harvest now, decrypt later")을 막는 것이 목적입니다.
+- CIRG 권고처럼 애플리케이션이 지원하는 가장 높은 보안 수준과 하이브리드 방식(고전 + PQ)을 쓰고, 알고리즘을 쉽게 바꿀 수 있는 구조(crypto agility)를 유지합니다.
+- Node.js나 브라우저처럼 TLS 스택을 런타임이 관리하는 환경이라면, 최신 버전을 유지하는 것만으로도 하이브리드 키 교환 혜택을 받는 경우가 많습니다. Cloudflare는 자사 네트워크로 들어오는 사람 트래픽의 73%가 이미 PQ로 암호화된다고 밝혔습니다.
+
+**주의점**
+
+"양자 컴퓨터가 격자 암호를 깼다"는 식의 자극적인 요약이 돌 수 있습니다. 결과는 새롭고 전문가 검토도 이제 시작이므로, 보안 정책을 바꾸기 전에 NIST나 주요 라이브러리 관리자의 공식 입장을 확인하는 것이 좋습니다.
+
+## 2. AWS의 첫 오픈 웨이트 모델 Amazon Ergo
+
+**무엇인가요?**
+
+AWS가 re:Invent 2026에서 오픈 웨이트 모델 Amazon Ergo(Ergo-1.0)를 공개했습니다. 에이전트형 코딩과 오래 걸리는 업무 작업을 겨냥한 모델이며, 12월 1일부터 Amazon Bedrock에서 쓸 수 있고 가중치는 Hugging Face에 올라왔습니다.
+
+**핵심 내용**
+
+- **구조**: 전체 1.1조 파라미터, 토큰당 활성 파라미터 550억 개의 MoE(전문가 혼합) 모델입니다. 라우팅 전문가 256개 중 8개와 공유 전문가 1개가 동작합니다.
+- **컨텍스트**: 입력 100만 토큰, 최대 출력 128K 토큰이며 텍스트 전용입니다.
+- **가격(Bedrock, 100만 토큰당)**: 글로벌 교차 리전 기준 입력 1달러, 출력 3달러, 캐시 읽기 0.03달러입니다. 미국 지역 교차 리전은 10% 정도 비쌉니다.
+- **API 호환성**: Bedrock의 Converse·InvokeModel뿐 아니라 OpenAI 호환 Chat Completions와 Responses API를 지원합니다. 도구 호출, 구조화된 출력, 프롬프트 캐싱, 추론 강도 조절(`reasoning_effort`)도 됩니다.
+- **라이선스**: Amazon Ergo Open-Weights License로, 무료이며 실행·파인튜닝·수정·재배포·상업적 이용을 허용합니다(이용 정책 준수 조건).
+- **직접 호스팅**: 기본 MXFP4 가중치가 약 626GB이고, vLLM과 SGLang이 첫날부터 지원합니다.
+- **성능**: 모델 카드의 표에서 여러 코딩 벤치마크 최고 오픈 웨이트 점수를 주장하지만, 일부 항목은 다른 오픈 웨이트 모델이 더 높고 상당수는 Amazon 자체 측정값입니다.
+
+**간단한 사용 예시**
+
+OpenAI SDK를 쓰는 Node.js 코드라면 엔드포인트와 모델 ID만 바꿔 시험해 볼 수 있습니다.
+
+```ts
+import OpenAI from 'openai'
+
+const client = new OpenAI({
+  baseURL: 'https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1',
+  apiKey: process.env.AWS_BEARER_TOKEN_BEDROCK,
+})
+
+const res = await client.chat.completions.create({
+  model: 'global.amazon.ergo-1.0',
+  messages: [{ role: 'user', content: 'Firebase 규칙 파일을 검토해 줘' }],
+  reasoning_effort: 'medium',
+  max_completion_tokens: 8192, // 추론 토큰도 이 한도에서 차감됨
+})
+console.log(res.choices[0].message.content)
+```
+
+**개발자에게 왜 중요한가요?**
+
+AWS가 자체 대형 모델을 오픈 웨이트로 낸 것은 이번이 처음입니다. 이미 OpenAI 호환 SDK로 만든 서비스라면 코드 변경이 거의 없고, 데이터 보존 정책상 외부 API를 쓰기 어려운 조직은 같은 모델을 자체 인프라에 올리는 선택지가 생겼습니다. 다만 1조 파라미터급이라 직접 호스팅은 GPU 여러 장이 필요한 수준이므로, 대부분은 Bedrock에서 먼저 시험해 보는 것이 현실적입니다.
+
+**주의점**
+
+- Bedrock 문서상 리전 내(in-Region) 추론은 지원하지 않고 교차 리전 프로필로만 호출됩니다. 데이터 위치 요구사항이 있다면 라우팅 대상 리전을 먼저 확인해야 합니다.
+- `reasoning_effort`에 none을 넣으면 400 오류가 나고, 추론 토큰이 출력 한도를 함께 쓰므로 한도를 8192 이상으로 두라고 문서는 권장합니다.
+
+## 3. Amazon Athena에 들어간 DuckDB와 분산 확장 DuckDB Scales
+
+**무엇인가요?**
+
+같은 re:Invent에서 DuckDB가 Amazon Athena의 새 엔진으로 들어갔습니다(미리보기). DuckDB 개발사 DuckLabs는 9월부터 AWS 자회사인데, 이번에 하나의 분석 쿼리를 여러 서버에 나눠 실행하는 확장 DuckDB Scales도 함께 공개했습니다.
+
+**핵심 내용**
+
+- **Athena powered by DuckDB**: 기존 Trino 기반 엔진, Spark 환경과 나란히 선택할 수 있는 세 번째 엔진입니다. AWS는 기존 엔진 v3보다 쿼리가 2배 빠르고 쿼리당 비용은 절반이라고 주장합니다. 정식 출시(GA)는 2027년 목표입니다.
+- **DuckDB Scales**: 작은 쿼리는 서버 한 대에서, 무거운 쿼리는 자동으로 여러 DuckDB 서버에 나눠 실행한 뒤 결과를 합칩니다. 사용자는 같은 DuckDB SQL을 쓰고 실행 방식을 고르지 않습니다. 100TB를 넘는 워크로드를 겨냥하며, 보도자료는 TPC-H 100,000GB 데이터셋에서 워커 256대로 중앙값 쿼리를 1분 안에 끝냈다고 밝힙니다.
+- **오픈소스 계획**: DuckDB 본체는 계속 MIT 라이선스이며 IP는 DuckDB Foundation이 가집니다. DuckDB Scales는 Athena DuckDB 엔진이 GA가 되는 2027년 상반기에 오픈소스로 공개할 계획입니다.
+- **확대 범위**: Redshift와 Athena용 DuckDB 확장이 AWS 저장소에서 제공되고, EMR에도 들어올 예정이라고 합니다.
+
+**개발자에게 왜 중요한가요?**
+
+DuckDB는 이미 로컬 분석, Parquet 파일 조회, Node.js 백엔드의 임베디드 분석 엔진으로 널리 쓰입니다. 이제 노트북에서 짠 같은 SQL을 S3 위의 대용량 데이터에 서버리스로 실행할 길이 생긴 셈입니다. AWS는 이번 결정의 배경으로 AI 에이전트를 들었는데, 에이전트가 질문을 잘게 쪼개 병렬로 많은 쿼리를 던지는 사용 패턴에는 가볍고 빠른 엔진이 유리하다는 설명입니다.
+
+**주의점**
+
+DuckDB Scales는 당분간 Athena 안에서만 쓸 수 있고, 리전과 미리보기 제약은 Athena 문서에서 확인해야 합니다. 오픈소스 공개 전까지는 특정 클라우드에 묶인 기능이라는 점도 고려해야 합니다.
+
+## 4. Astral의 Python 타입 체커 ty 1.0
+
+**무엇인가요?**
+
+uv와 Ruff를 만든 Astral이 Rust로 작성한 Python 타입 체커 겸 언어 서버 ty의 1.0을 12월 1일 출시했습니다. 작년 12월 베타 이후 1년 만이며, Astral은 이제 모든 사용자에게 프로덕션 사용을 권한다고 밝혔습니다. 라이선스는 MIT입니다.
+
+**핵심 내용**
+
+- **표준 준수도**: Python 타이핑 적합성 테스트에서 오탐 14건, 미탐 13건으로 베타 때(224건, 405건)보다 크게 줄었습니다. 같은 글은 mypy를 190건, 109건으로 제시합니다.
+- **속도**: 18개 프로젝트 중 16개에서 콜드 체크가 가장 빨랐고, 편집 후 진단 갱신은 17개 중 14개에서 가장 빨랐다고 합니다. OpenAI에서는 기본 타입 체커로 쓰이며, 이전 도구 대비 중앙값 24배 빨라지고 최대 메모리는 73% 줄었다고 소개합니다.
+- **도입 도구**: `ty check --fix`로 자동 수정, `--add-ignore`로 기존 오류에 억제 주석 일괄 추가, 기준선(baseline) 파일로 CI에서 새 오류만 잡는 기능이 들어갔습니다.
+- **프레임워크 지원**: Pydantic, Django, pytest, attrs를 기본으로 이해합니다.
+- **스크립트 지원(미리보기)**: PEP 723 인라인 메타데이터가 있는 단일 스크립트를 스크립트마다 별도 환경으로 검사합니다.
+
+**설치**
+
+```bash
+uv tool install ty@latest
+ty check
+# 기존 프로젝트 도입 시: 현재 오류를 기준선으로 저장하고 새 오류만 확인
+ty check --update-baseline
+```
+
+VS Code 확장도 마켓플레이스에 있습니다.
+
+**개발자에게 왜 중요한가요?**
+
+TypeScript 위주로 일하더라도 데이터 처리 스크립트, AI 실험 코드, 백엔드 일부를 Python으로 다루는 경우가 많습니다. tsc에 익숙한 사람에게 Python 타입 검사는 느리고 설정이 번거롭다는 인상이 있었는데, ty는 uv와 묶여 "설치하고 바로 돌린다"는 경험을 목표로 합니다. 기준선 기능 덕분에 기존 코드를 한 번에 고치지 않고도 CI에 붙일 수 있다는 점이 실무적으로 유용합니다.
+
+**주의점**
+
+1.0이지만 버전 정책이나 하위 호환 보장 같은 구체적인 안정성 약속은 글에 나오지 않습니다. 반환 타입 추론처럼 일부 기능은 선택형(opt-in)이거나 미리보기이므로, 팀 규칙으로 정하기 전에 기존 mypy·Pyright 결과와 비교해 보시길 권합니다.
+
+## 마무리
+
+오늘의 한 줄은 "큰 숫자일수록 단위부터 확인하자"입니다. 준다항 시간 공격은 2의 1,000제곱 연산이 필요했고, 1조 파라미터 모델은 토큰마다 550억 개만 쓰며, 100TB를 다루는 DuckDB도 대부분의 쿼리는 여전히 한 대에서 돌립니다. 헤드라인보다 표의 각주와 문서의 제한 사항 섹션을 먼저 읽는 습관이 기술 선택의 실수를 줄여 줍니다.
+
+## 참고 자료
+
+- [Cloudflare: Post-quantum cryptography is still safe](https://blog.cloudflare.com/pq-is-still-safe/)
+- [CIRG: Initial Assessment of Anthropic's Findings on Lattice Cryptography](https://cirg.org/statements/1/)
+- [Anthropic formal-math 저장소: Galactic quasi-polynomial quantum algorithms 논문(PDF)](https://github.com/anthropics/formal-math/blob/main/lattices/papers/01-quasi-polynomial-quantum-algorithms.pdf)
+- [Coding is Love: Anthropic's lattice cryptography papers 정리](https://codingislove.com/anthropic-lattice-cryptography/)
+- [AWS 문서: Amazon Ergo-1.0 모델 카드](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html)
+- [Hugging Face: Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo)
+- [ITPro: AWS unveils Amazon Ergo](https://www.itpro.com/artificial-intelligence/generative-ai/aws-unveils-amazon-ergo-a-new-open-weight-ai-model-for-agentic-coding-tasks)
+- [DuckDB 블로그: DuckDB Scales and DuckDB in Amazon Athena](https://duckdb.org/2026/12/01/duckdb-scales)
+- [DuckLabs 보도자료: DuckLabs introduces DuckDB Scales](https://ducklabs.com/press/ducklabs-introduces-duckdb-scales/)
+- [The Register: Faced with AI agent quack-up, AWS embraces Duck](https://www.theregister.com/ai-and-ml/2026/12/01/faced-with-ai-agent-quack-up-aws-embraces-duck/5313745)
+- [Astral 블로그: ty 1.0](https://astral.sh/blog/ty-1.0)
+- [PyPI: ty](https://pypi.org/project/ty/)
