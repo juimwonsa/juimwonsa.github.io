@@ -1,0 +1,145 @@
+---
+title: '오늘의 IT 소식: 꽂기만 하면 루트를 얻는 Linux 커널 취약점 USB2Shell, 2월부터 막히는 GitHub OAuth 리디렉션 URI 프래그먼트, Cloudflare에 합류한 Varlock, 고객 데이터센터로 들어가는 Claude'
+date: '2026-12-03'
+tags: ['IT-News', 'Security', 'Linux', 'GitHub', 'OAuth', 'Cloudflare', 'Node.js', 'AI', 'AI-Agent', 'AWS']
+draft: false
+summary: 'USB 장치를 꽂는 것만으로 로그인 없이 루트를 얻는 Linux 커널 취약점 USB2Shell의 세부 내용이 공개됐습니다. GitHub는 2027년 2월부터 프래그먼트가 들어간 OAuth 리디렉션 URI를 거부하고, Cloudflare는 .env 스키마 도구 Varlock을 인수했으며, AWS는 Claude를 고객 데이터센터에서 돌리는 길을 열었습니다.'
+---
+
+12월 셋째 날 소식은 모두 "경계선"에 관한 이야기입니다. USB 포트라는 물리적 경계, OAuth 리디렉션이라는 인증 경계, `.env` 파일이라는 비밀 값의 경계, 그리고 데이터가 회사 밖으로 나가느냐 마느냐는 경계까지. 각각이 어디서 새고 있었고 어떻게 다시 그어지는지 정리했습니다.
+
+> USB2Shell은 커밋·배포판 정보를 정리한 보안 매체 기사를, GitHub 항목은 GitHub 공식 체인지로그를, Varlock은 Varlock 공식 문서와 인수 내용을 정리한 기사를, AWS 항목은 TechCrunch와 The Register 보도를 기준으로 썼습니다. USB2Shell 공식 사이트, Cloudflare 공식 블로그, AWS 공식 발표문은 이번에 직접 확인하지 못했습니다.
+
+## 1. USB2Shell: 악성 USB 장치를 꽂기만 해도 Linux 루트 (CVE-2026-98232)
+
+**무엇인가요?**
+
+이탈리아 보안 회사 Drivesec이 11월 30일 Linux 커널 취약점 USB2Shell의 전체 내용을 공개했습니다. 조작된 USB 저장 장치를 연결하면 로그인이나 사용자 조작 없이, 장치를 인식하는 단계에서 커널 메모리를 건드려 루트 권한 명령 실행까지 이어질 수 있습니다. 수정 커밋 자체는 9월에 이미 들어갔고 CVE도 10월에 공개됐지만, 공격 시연과 세부 내용은 이번에 처음 나왔습니다.
+
+**핵심 내용**
+
+- **원인**: SCSI 중간 계층의 `scsi_cdl_enable()` 함수입니다. USB 장치가 CDL(Command Duration Limits)을 지원하는 ATA 디스크라고 응답하면 커널이 특정 모드 페이지를 읽는데, 이때 장치가 보내 준 길이 값을 검증 없이 믿습니다. 길이 계산이 넘쳐 버리면서 장치에 커널 스택 일부(최대 64바이트)를 돌려주는 정보 유출과, 장치가 고른 위치의 비트 두 개를 지우는 쓰기가 가능해집니다. 이 두 가지로 KASLR을 우회해 루트 실행까지 연결했다고 합니다.
+- **왜 지금 터졌나**: CDL 코드는 Linux 6.5부터 있었지만 원래는 루트가 sysfs 스위치를 켤 때만 실행됐습니다. 2024년 중반 "CDL 기본 비활성화" 커밋이 장치 검색 과정에서 이 함수를 자동으로 부르게 바꾸면서, 꽂기만 하면 도달 가능한 경로가 됐습니다.
+- **영향 범위(소스 분석 기준)**: 6.6.35~6.6.157, 6.12.112 미만, 6.18.54 미만, 7.2.8 미만 등입니다. 6.10, 6.11, 6.13~6.17, 7.0, 7.1처럼 지원이 끝난 브랜치는 수정을 받지 못했습니다. RHEL 9·10은 버전 번호가 낮아 보여도 CDL 코드가 백포트돼 영향을 받았고, 11월 하순 보안 권고로 수정됐습니다. Debian bookworm의 기본 6.1 커널은 영향이 없지만 backports 6.12 커널은 영향을 받았습니다.
+- **수정**: 메인라인 7.3의 수정 커밋은 장치가 보낸 길이 값을 남은 버퍼 크기와 비교해 잘못된 응답을 거부합니다. 흥미롭게도 Drivesec보다 앞서 Google의 AI 코드 리뷰어 Sashiko가 7월에 같은 패턴을 지적했고, 수정 커밋의 보고자에도 이름이 올라가 있습니다.
+- **현황**: 실제 공격 사례는 보고되지 않았고 공개된 익스플로잇 코드도 없습니다. 심각도는 Red Hat 8.4, SUSE·Amazon 5.7로 평가가 갈립니다.
+
+**개발자에게 왜 중요한가요?**
+
+"화면이 잠겨 있으니 괜찮다"는 가정이 통하지 않는다는 점이 핵심입니다. 자동 마운트를 꺼도, 로그아웃 상태여도 커널이 장치를 열거하는 순간 버그가 실행됩니다. 사무실 공용 Linux 장비, 키오스크, 사내 빌드 머신, Linux 기반 임베디드 제품처럼 누군가 물리적으로 접근할 수 있는 장비가 대상입니다. Red Hat 위협 모델에서는 가상 머신에 붙는 가상 장치나 악성 iSCSI 타깃도 경로가 될 수 있다고 봅니다.
+
+**대응 방법**
+
+- 배포판 커널을 최신으로 올리는 것이 1순위입니다.
+- USB 저장 장치가 필요 없는 서버라면 `usb-storage`, `uas` 드라이버가 올라오지 않게 막습니다. 블랙리스트만으로는 udev의 자동 로딩을 못 막을 수 있으니 함께 확인해야 합니다.
+- 허용 목록 방식을 원하면 USBGuard를 쓰거나 부트 파라미터로 기본 승인을 끕니다.
+
+```bash
+# 현재 커널 버전 확인
+uname -r
+# 허용되지 않은 USB 장치에 드라이버가 붙지 않도록 (부트 파라미터)
+usbcore.authorized_default=0
+```
+
+**주의점**
+
+드라이버를 커널에 내장(built-in)한 빌드는 블랙리스트가 통하지 않습니다. 임베디드 제품을 만든다면 빌드 설정부터 확인해야 합니다.
+
+## 2. GitHub, 2027년 2월 1일부터 프래그먼트가 들어간 OAuth 리디렉션 URI 거부
+
+**무엇인가요?**
+
+GitHub가 11월 30일 체인지로그에서 OAuth 앱과 GitHub 앱의 콜백(리디렉션) URI에 `#` 프래그먼트가 들어 있으면 2027년 2월 1일부터 인증 요청을 거부한다고 알렸습니다. 그 이후에는 프래그먼트가 있는 URI를 등록하거나 사용할 수도 없습니다.
+
+**핵심 내용**
+
+- **이유**: OAuth 2.0 명세(RFC 6749 3.1.2.3절)는 리디렉션 URI에 프래그먼트를 허용하지 않습니다. 또 프래그먼트가 리디렉션 도중 인가 코드나 토큰을 가로채는 통로로 악용될 수 있다는 보안상의 이유도 들었습니다.
+- **전환 기간**: 지금부터 2월 1일까지는 앱 설정 화면에 경고가 뜨고, 해당 앱으로 로그인하는 사용자에게도 주의 메시지가 표시됩니다.
+- **대상**: github.com의 Free, Team, Enterprise Cloud 플랜입니다. GitHub Enterprise Server는 영향이 없습니다.
+- 거부될 때 어떤 오류 코드나 메시지가 나오는지는 공지에 나와 있지 않습니다.
+
+**개발자에게 왜 중요한가요?**
+
+해시 라우팅을 쓰는 SPA에서 `https://example.com/#/auth/callback` 같은 주소를 콜백으로 등록해 둔 경우가 의외로 많습니다. Electron 앱이 로컬 페이지나 해시 라우트로 콜백을 받는 구조도 마찬가지입니다. 이런 앱은 2월 1일부터 GitHub 로그인이 그대로 깨집니다.
+
+**대응 방법**
+
+- GitHub 앱/OAuth 앱 설정에서 콜백 URL을 프래그먼트 없는 경로로 바꿉니다.
+- SPA라면 `/auth/callback` 같은 실제 경로를 하나 만들어 코드를 처리한 뒤 해시 라우트로 넘기면 됩니다. 정적 호스팅이라면 해당 경로가 index.html로 폴백되도록 설정합니다.
+- Firebase Authentication의 GitHub 제공자처럼 중간 서비스가 콜백을 처리하는 경우, 등록된 콜백 URL이 서비스가 안내한 핸들러 주소인지 한 번 확인해 두면 충분합니다.
+
+## 3. .env를 스키마로 바꾸는 Varlock, Cloudflare 합류
+
+**무엇인가요?**
+
+Cloudflare가 12월 2일 오픈소스 환경 변수·비밀 값 관리 도구 Varlock(개발사 DMNO)을 인수했다고 발표했습니다. Varlock은 "에이전트에게는 스키마를, 사람에게는 비밀 값을"이라는 방향의 도구로, 라이선스는 MIT입니다.
+
+**핵심 내용**
+
+- **.env.schema**: `.env` 파일과 `.env.example`을 따로 관리하는 대신, 변수마다 타입·필수 여부·민감 여부를 주석 데코레이터로 적은 `.env.schema`를 Git에 커밋합니다. 실제 값은 볼트나 로컬 암호화 파일에서 가져옵니다. 이 형식을 @env-spec이라는 이름으로 공개 표준화하려 합니다.
+- **AI 에이전트와의 관계**: 에이전트는 스키마로 어떤 변수가 있고 어떤 규칙인지 알 수 있지만 값 자체는 보지 않게 하는 것이 설계 목표입니다.
+- **검증과 유출 방지**: 설정이 잘못되면 로딩 단계에서 실패하고, 하드코딩된 비밀 값을 찾아 CI를 막는 스캔 기능, 출력의 비밀 값 마스킹 기능이 있습니다.
+- **연동**: 1Password, Bitwarden, HashiCorp Vault, Doppler, Infisical 등 비밀 저장소 플러그인과 Next.js, Vite, Astro, Nuxt, Expo, Cloudflare Workers 지원이 있습니다.
+- **인수 이후**: Varlock은 오픈소스이자 특정 벤더에 묶이지 않는 도구로 유지되고, 원래 준비하던 호스팅 제품 기능은 Cloudflare Secrets Store와 개발자 플랫폼 쪽으로 들어간다고 합니다. 가격이나 일정은 발표되지 않았습니다.
+
+**스키마 예시**
+
+```bash
+# @defaultSensitive=false @defaultRequired=false
+# ---
+
+# @required @type=enum(dev, test, staging, prod)
+APP_ENV=dev
+
+# @sensitive=true @required
+FIREBASE_SERVICE_ACCOUNT_KEY=
+```
+
+기존 `.env.example`이 있다면 `varlock init`으로 스키마 초안을 만들 수 있지만, 결과는 직접 검토해야 한다고 문서에 나와 있습니다.
+
+**개발자에게 왜 중요한가요?**
+
+Claude Code나 Codex 같은 코딩 에이전트가 프로젝트 폴더를 통째로 읽는 시대에, 평문 `.env`는 가장 쉽게 새는 파일입니다. 스키마와 값을 분리하면 에이전트에게 맥락은 주되 키는 숨길 수 있고, 덤으로 환경 변수 누락으로 인한 런타임 오류를 배포 전에 잡을 수 있습니다. Node.js·Next.js 프로젝트라면 도입 장벽이 낮습니다.
+
+**주의점**
+
+마스킹은 출력만 가리는 것이지 프로세스가 키를 손에 쥐는 것까지 막지는 못합니다. 리뷰 기사에서도 키를 인코딩해 출력하면 마스킹을 피할 수 있다는 점이 지적됐습니다. Linux에서는 macOS·Windows처럼 하드웨어 보안 모듈 기반 로컬 암호화가 아니라 파일 기반 방식으로 동작한다는 점도 알아 두세요.
+
+## 4. AWS AI Factories로 고객 데이터센터에 들어가는 Claude
+
+**무엇인가요?**
+
+re:Invent 2026에서 AWS와 Anthropic이 Claude 모델을 고객의 자체 데이터센터에서 운영할 수 있게 한다고 발표했습니다. 통로는 AWS AI Factories로, 고객이 전력과 공간을 대고 AWS가 하드웨어와 소프트웨어 전체를 관리하는 온프레미스 서비스입니다. 함께 Amazon Bedrock용 Claude Managed Agents도 발표됐습니다.
+
+**핵심 내용**
+
+- **온프레미스 추론**: AI Factory 안의 Bedrock을 통해 Claude를 제공하며, 추론이 고객 데이터센터 인프라 안에서만 돌기 때문에 입력과 출력이 밖으로 나가지 않는다는 설명입니다.
+- **격리 기술**: 새 Nitro v7이 워크로드를 격리해 AWS도 모델 제공사도 프롬프트·출력·업로드 파일에 접근할 수 없다고 합니다. AWS는 이것이 Anthropic이 온프레미스 배포에 동의한 이유 중 하나라고 밝혔습니다.
+- **하드웨어**: Trainium 칩, Nvidia GPU, 또는 둘 다를 쓸 수 있고 네트워크·스토리지·데이터베이스 같은 AWS 서비스도 함께 들어갑니다.
+- **Claude Managed Agents on Bedrock**: Claude 기반 에이전트를 고객 자신의 AWS 인프라 안에서 실행하는 서비스입니다.
+- 어떤 Claude 모델이 지원되는지, 정식 출시일, 리전, 가격은 보도 기준으로 아직 공개되지 않았습니다.
+
+**개발자에게 왜 중요한가요?**
+
+금융·공공·의료처럼 "외부 API로 코드를 보낼 수 없다"는 이유로 최신 모델을 못 쓰던 조직에 선택지가 생겼습니다. 그동안은 데이터 무보존(ZDR) 계약이라는 약속에 기대야 했지만, 이제는 물리적으로 데이터가 사내에 머무르는 구조를 택할 수 있습니다. 어제 소개한 오픈 웨이트 모델 Amazon Ergo와 함께 보면, AWS가 "모델을 고객 곁으로 가져간다"는 방향을 분명히 하고 있다는 점도 읽힙니다.
+
+**주의점**
+
+AI Factories는 대규모 계약 단위의 인프라라 개인이나 작은 팀이 바로 쓸 수 있는 서비스가 아닙니다. 또 클라우드 Bedrock과 온프레미스에서 제공되는 모델·기능 범위가 같을지는 아직 확인되지 않았으므로, 도입을 검토한다면 지원 모델 목록부터 확인해야 합니다.
+
+## 마무리
+
+오늘의 한 줄은 "믿는 입력이 곧 공격 표면이다"입니다. 커널은 USB 장치가 보낸 길이 값을 믿었고, OAuth는 명세에 없는 프래그먼트를 받아 줬고, 개발 환경은 평문 `.env`를 누구에게나 보여 줬습니다. 경계를 새로 긋는 일은 거창한 아키텍처 변경이 아니라, 들어오는 값을 한 번 더 의심하는 습관에서 시작됩니다.
+
+## 참고 자료
+
+- [The Cyber Security Guru: USB2Shell (CVE-2026-98232) - USB Stick to Root on Linux](https://thecybersecguru.com/news/usb2shell-cve-2026-98232-linux-kernel-usb-root-exploit/)
+- [GBHackers: USB2Shell Linux Kernel Vulnerability](https://gbhackers.com/usb2shell-linux-kernel-vulnerability/)
+- [GitHub Changelog: Deprecating redirect URI fragments for OAuth and GitHub Apps](https://blog.github.com/changelog/2026-11-30-deprecating-redirect-uri-fragments-for-oauth-and-github-apps/)
+- [Cloudflare 블로그: Varlock joins Cloudflare](https://blog.cloudflare.com/varlock-joins-cloudflare/)
+- [Sulat: Varlock joins Cloudflare - what it does and where it stops](https://news.sulat.com/2026/12/03/varlock-cloudflare/)
+- [Varlock 문서: Schema 가이드](https://varlock.dev/guides/schema/)
+- [GitHub: dmno-dev/varlock](https://github.com/dmno-dev/varlock)
+- [TechCrunch: AWS is making Anthropic Claude available on-premises for the first time](https://techcrunch.com/2026/12/02/aws-is-making-anthropic-claude-available-on-premises-for-the-first-time/)
+- [The Register: AWS will let you run Claude on-prem](https://www.theregister.com/ai-and-ml/2026/12/02/aws-will-let-you-run-claude-on-prem-so-you-dont-have-to-trust-anthropic-with-your-data/5314063)
+- [About Amazon: AWS and Anthropic bring Claude on-premises via AI Factories](https://www.aboutamazon.com/news/aws/aws-anthropic-claude-on-premises-managed-agents)
