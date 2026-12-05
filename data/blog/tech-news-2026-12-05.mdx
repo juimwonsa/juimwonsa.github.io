@@ -1,0 +1,130 @@
+---
+title: '오늘의 IT 소식: 공개 하루 만에 공격이 시작된 TeamCity 빌드 에이전트 사칭 취약점, 노트북에서 도는 Qwen 4, Tailscale v1.106의 양자 내성 키 교환, AI용 UI 언어 Declare'
+date: '2026-12-05'
+tags: ['IT-News', 'Security', 'CI-CD', 'AI', 'LLM', 'Open-Source', 'TypeScript', 'Frontend']
+draft: false
+summary: 'JetBrains TeamCity On-Premises에서 인증 없이 빌드 에이전트를 사칭하는 치명적 취약점이 공개됐고 하루 만에 공격 시도가 관측됐습니다. Apache-2.0 라이선스의 Qwen4-35B-A3B가 llama.cpp와 MLX 지원과 함께 나왔고, Tailscale은 v1.106부터 기기 간 연결에 ML-KEM-768 하이브리드 키 교환을 기본 적용합니다. AI가 쓰고 컴파일러가 검증하는 UI 언어 Declare도 함께 정리합니다.'
+---
+
+12월 다섯째 날의 소식은 "보이지 않는 곳"에 관한 이야기가 많습니다. 아무도 들여다보지 않는 CI 서버, 클라우드가 아니라 내 노트북에서 도는 모델, 사용자는 신경 쓰지 않아도 되는 VPN 핸드셰이크, 그리고 사람이 아니라 모델이 읽기 좋게 만든 프로그래밍 언어까지. 하나씩 살펴보겠습니다.
+
+> TeamCity 항목은 JetBrains 공식 블로그를 이번에 직접 열지 못해 이를 인용한 Help Net Security, The Hacker News, SecurityWeek 기사를 교차 확인해 썼습니다. Qwen 4는 Hugging Face 공식 블로그, Tailscale은 Tailscale 공식 문서, Declare는 GitHub 저장소 README를 직접 확인했습니다.
+
+## 1. TeamCity On-Premises 빌드 에이전트 사칭 취약점, 공개 하루 만에 공격 시도
+
+**무엇인가요?**
+
+JetBrains가 12월 2~3일 TeamCity On-Premises의 인증 우회 취약점 CVE-2026-136858(CVSS 9.1)을 공개하고 패치를 냈습니다. TeamCity 서버에 HTTP(S)로 닿을 수만 있으면 계정 없이도 정상 빌드 에이전트로 위장할 수 있는 문제입니다. 공개 시점에 JetBrains는 실제 악용 증거가 없다고 했지만, 하루 뒤 보안 업체 watchTowr가 자사 허니팟에서 실제 공격 시도를 관측했다고 밝혔습니다.
+
+**핵심 내용**
+
+- **영향**: 공격자가 에이전트를 가로채면 그 에이전트로 가는 빌드를 대신 받고, 빌드에 넘어가는 배포 키·클라우드 토큰·레지스트리 비밀번호 같은 비밀을 읽을 수 있습니다. 빌드 결과를 조작하거나 변조된 아티팩트를 올릴 수도 있어, 이를 받아 쓰는 후속 빌드에서 공격자 코드가 실행되는 공급망 공격으로 이어질 수 있습니다.
+- **대상**: 모든 On-Premises 버전입니다. TeamCity Cloud는 JetBrains가 이미 패치했습니다.
+- **수정 버전**: 2026.1.7, 2026.2.3, 2026.3. 당장 재시작이 어려운 서버를 위해 2021.2 이상에 설치할 수 있는 보안 패치 플러그인도 나왔고, 이 플러그인은 이 취약점 하나만 고칩니다.
+- **악용 조건**: 살아 있는 빌드 에이전트의 ID를 맞혀야 하지만, watchTowr는 ID가 보통 1부터 시작해 사실상 장벽이 아니라고 지적했습니다.
+- **반복되는 패턴**: 4개월 전 CVE-2026-63077(CVSS 9.8)도 공개 직후 실제 공격에 쓰여 CISA KEV 목록에 올랐습니다. TeamCity의 인증 없는 치명적 취약점이 짧은 간격으로 두 번째입니다.
+
+**개발자에게 왜 중요한가요?**
+
+CI 서버는 회사에서 비밀이 가장 많이 모이는 곳이면서, 정작 업데이트는 가장 미뤄지는 곳입니다. 직접 TeamCity를 쓰지 않더라도 Jenkins, 자체 호스팅 GitHub Actions 러너 같은 빌드 인프라 전반에 같은 질문을 던져 볼 만합니다. "에이전트 등록 경로가 인터넷에 열려 있는가, 에이전트가 받는 비밀은 최소한인가"입니다.
+
+**대응 방법**
+
+- 인터넷에 노출된 서버부터 수정 버전으로 올리고, 불가능하면 패치 플러그인을 설치합니다.
+- 리버스 프록시에서 `/app/agents` 경로와 하위 경로를 실제 에이전트가 접속하는 IP(클라우드 에이전트의 NAT 게이트웨이 포함)로만 제한합니다.
+- `teamcity-server.log`에서 기존 에이전트에 대해 다른 인증 토큰이 보고된 기록을 찾아봅니다. 토큰이 비어 있으면 정상이고, 비어 있지 않은 값이면 탈취 시도일 수 있습니다.
+- 흔적이 보이면 에이전트에 전달된 비밀을 교체하고 최근 빌드 결과와 아티팩트를 점검합니다.
+
+## 2. Qwen 4 공개: 노트북에서 도는 1M 컨텍스트 멀티모달 MoE
+
+**무엇인가요?**
+
+Alibaba Qwen 팀의 차세대 모델 Qwen4-35B-A3B가 12월 4일 Hugging Face 블로그를 통해 공개됐습니다. 블로그 제목부터 "온디바이스"를 내세운 중형 모델로, 라이선스는 Apache-2.0입니다.
+
+**핵심 내용**
+
+- **규모**: 본체 약 35B 파라미터 중 토큰당 약 3.8B만 활성화되는 MoE 구조입니다. 라우팅 전문가 256개 중 8개와 공유 전문가 1개를 씁니다. 별도로 약 20.5B 규모의 n-gram 임베딩 테이블(PLE)이 있어 전체는 약 56B입니다.
+- **구조**: 디코더는 4개 층 묶음을 10번 반복하는데, 그중 3개는 Gated DeltaNet, 1개는 Qwen Sparse Attention입니다. 긴 문맥에서 어텐션 비용을 줄이기 위한 하이브리드 설계입니다.
+- **입출력**: 텍스트·이미지·비디오를 받아 텍스트를 내놓고, 기본 컨텍스트는 1M 토큰입니다.
+- **추론 강도 조절**: `reasoning_effort`로 xhigh, high, low, off 중 고를 수 있습니다.
+- **배포 형태**: BF16, FP8, GGUF(Q4_K_M, Q6_K, Q8_0) 등으로 제공되고, 첫날부터 Transformers와 llama.cpp를 지원합니다. llama.cpp에서는 MTP 추측 디코딩을 쓸 수 있는데, Apple Silicon M5에서 Q4 양자화 기준 생성 속도가 22% 올랐다고 합니다. MLX는 oMLX로 지원되고 mlx-lm 공식 지원은 진행 중이며, vLLM과 SGLang도 지원합니다.
+- **성능**: 블로그는 훨씬 큰 Qwen 3.8 Flash Next와 비슷하거나 일부 작업에서 낫다고 설명합니다. 구체 수치는 모델 카드에 있으며, 회사 측 평가라는 점은 감안해야 합니다.
+
+```bash
+# llama.cpp로 로컬 서버 띄우기 (블로그 예시)
+llama serve -hf ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M --spec-type draft-mtp --spec-draft-n-max 3
+```
+
+**개발자에게 왜 중요한가요?**
+
+활성 파라미터가 4B 남짓이라 양자화하면 고사양 노트북에서도 돌릴 수 있고, Apache-2.0이라 상용 제품에 넣는 데 제약이 적습니다. Electron 데스크톱 앱에 로컬 모델을 붙이거나, 사내 코드를 외부 API로 보내기 곤란한 환경에서 코딩 보조나 문서 요약을 돌리는 용도로 현실적인 선택지가 하나 더 생겼습니다. llama.cpp 서버는 OpenAI 호환 API를 제공하므로 Node.js 쪽 코드는 엔드포인트만 바꾸면 됩니다.
+
+**주의점**
+
+1M 컨텍스트를 다 쓰면 KV 캐시 메모리가 크게 늘어나므로, 로컬에서는 실제로 필요한 길이로 제한해 쓰는 것이 좋습니다. 블로그의 강화 학습 예제에서도 어댑터가 학습 단계에 따라 오히려 나빠지는 결과가 함께 실려 있어, 파인튜닝은 반드시 별도 평가셋으로 확인해야 합니다.
+
+## 3. Tailscale v1.106, 기기 간 연결에 양자 내성 하이브리드 키 교환 기본 적용
+
+**무엇인가요?**
+
+어제 다룬 NSA의 양자 내성 암호 전환 권고 이후 첫 번째로 눈에 띄는 실제 배포 사례입니다. Tailscale이 v1.106부터 WireGuard의 기존 X25519 키 교환에 ML-KEM-768 키 교환을 더한 하이브리드 핸드셰이크를 적용했습니다.
+
+**핵심 내용**
+
+- **자동 적용**: 연결 양쪽 기기가 모두 v1.106 이상이면 설정 변경 없이 하이브리드 핸드셰이크를 씁니다. 한쪽이라도 구버전이면 기존 WireGuard로 돌아가므로 양자 내성이 아닙니다.
+- **설계**: 두 알고리즘이 모두 세션 키에 기여하므로 둘 중 하나만 안전해도 키는 보호됩니다. WireGuard 프로토콜에는 알고리즘 협상 기능이 없지만, Tailscale은 양쪽 클라이언트를 모두 자기가 배포하기 때문에 자체 구현 안에서 핸드셰이크를 확장할 수 있었습니다.
+- **아직 안 되는 것**: 보호 범위는 기기 간 트래픽의 기밀성입니다. 컨트롤 플레인은 여전히 X25519이고, Tailnet Lock 서명(Ed25519)과 `tailscale cert`로 받는 HTTPS 인증서(ECDSA P-256)도 아직 양자 내성이 아닙니다.
+- **노림수**: 지금 트래픽을 저장해 두었다가 나중에 양자 컴퓨터로 푸는 "harvest now, decrypt later" 공격 대비입니다. 키 만료를 짧게 하거나 노드 키를 자주 돌리는 것은 이 공격에 대한 대책이 되지 않는다고 문서는 명시합니다.
+
+**개발자에게 왜 중요한가요?**
+
+어제 글에서 "알고리즘을 갈아 끼우기 쉬운 구조"를 강조했는데, 이번 사례가 그 이점을 잘 보여 줍니다. 양 끝단 소프트웨어를 모두 통제하면 표준이 정해지기를 기다리지 않고도 전환할 수 있습니다. 반대로 말하면, 직접 만든 데스크톱·모바일 클라이언트와 서버 사이 통신도 업데이트 경로만 잘 갖춰 두면 비슷한 전환이 가능하다는 뜻입니다.
+
+**할 일**
+
+Tailscale을 쓴다면 tailnet 안의 모든 기기를 v1.106 이상으로 올리는 것이 전부입니다. 오래된 NAS, 라즈베리 파이, 서브넷 라우터처럼 자동 업데이트가 꺼진 기기가 보통 마지막까지 남습니다.
+
+## 4. Declare: 사람과 AI 에이전트를 위한 선언형 UI 언어
+
+**무엇인가요?**
+
+OpenLaszlo를 만들었던 David Temkin이 공개한 UI 전용 언어로, 이번 주 GeekNews와 Hacker News에 소개됐습니다. README는 스스로를 "UI를 위한 SQL"에 비유합니다. 레이아웃, 상태, 애니메이션만 다루는 작은 언어이고, 로직은 그 안에 TypeScript로 씁니다. 라이선스는 MIT입니다.
+
+**핵심 내용**
+
+- **두 가지 구분자**: 대괄호 `[ … ]`는 뷰 트리와 속성을, 중괄호 `{ … }`는 TypeScript 값이나 핸들러 본문을 담습니다.
+- **제약 기반 반응성**: 중괄호 안의 식은 런타임이 항상 참으로 유지하는 제약으로 취급됩니다. 상태가 바뀌거나 창 크기가 바뀌면 관련 값이 자동으로 다시 계산되며, 재렌더링·diff·의존성 배열·훅 같은 개념이 없다고 설명합니다.
+- **빌드 없이 실행**: 컴파일러가 Node와 브라우저 양쪽에서 돌기 때문에 `.declare` 파일 URL을 열면 바로 컴파일돼 실행됩니다. 배포용 빌드는 `declarec`이 맡고, 크롤러를 위해 렌더링 결과를 시맨틱 HTML로 직렬화할 수 있습니다. 같은 뷰 트리를 DOM이나 캔버스로 그릴 수 있습니다.
+- **모델을 독자로 가정**: 컴파일러 오류 메시지는 "어떻게 고치라"를 직접 말하도록 설계됐고, `declare-verify`는 구조·이름 해석·타입 검사·헤드리스 부팅·입력 동작·시각 기준선까지 6단계로 검증합니다. 저장소에는 에이전트용 `SKILL.md`와 `AGENTS.md`가 들어 있고, 예제 캘린더 앱은 사람이 직접 쓴 줄이 0줄이라고 합니다.
+
+```
+App [ width = 400, height = 140,
+    count: number = 0,
+    onClick() { count = count + 1 },
+    Text [ x = center, y = center, text = { `Clicked ${count} times` } ]
+]
+```
+
+**개발자에게 왜 중요한가요?**
+
+React를 매일 쓰는 입장에서는 실무 대안이라기보다 "에이전트가 UI 코드를 대부분 쓰게 되면 언어는 어떻게 바뀌어야 하는가"에 대한 하나의 답으로 읽을 만합니다. 사람이 생성된 코드를 일일이 읽지 않는다면 리뷰어 역할을 컴파일러와 검증 도구가 맡아야 한다는 주장인데, 12월 4일 글의 Laravel Rust가 권한 선언을 컴파일 단계에서 강제한 것과 같은 흐름입니다.
+
+**주의점**
+
+릴리스 버전이 아직 없고 저장소도 막 공개된 초기 단계입니다. README도 이 언어는 모델의 학습 데이터에 없으니 React나 CSS 지식이 그대로 통한다고 가정하지 말라고 경고합니다. 지금은 사이드 프로젝트에서 에이전트와 함께 실험해 보는 정도가 적당합니다.
+
+## 마무리
+
+오늘의 한 줄은 "눈에 띄지 않는 곳이 먼저 바뀌고, 먼저 뚫린다"입니다. 양자 내성 암호는 사용자가 모르는 사이 핸드셰이크 안으로 들어오고, 강력한 모델은 서버실이 아니라 노트북으로 내려오고 있습니다. 그리고 공격자는 늘 그렇듯 아무도 신경 쓰지 않던 CI 서버의 에이전트 등록 경로부터 두드립니다.
+
+## 참고 자료
+
+- [Help Net Security: Critical TeamCity flaw lets unauthenticated attackers pose as build agents (CVE-2026-136858)](https://www.helpnetsecurity.com/2026/12/03/teamcity-vulnerability-cve-2026-136858-fixed/)
+- [The Hacker News: Critical JetBrains TeamCity Flaw Lets Attackers Hijack Build Agents](https://thehackernews.com/2026/12/critical-jetbrains-teamcity-flaw-lets.html)
+- [SecurityWeek: JetBrains TeamCity Vulnerability Exploited One Day After Disclosure](https://www.securityweek.com/jetbrains-teamcity-vulnerability-exploited-one-day-after-disclosure/)
+- [JetBrains 블로그: CVE-2026-136858 보안 공지](https://blog.jetbrains.com/teamcity/2026/12/cve-2026-136858/)
+- [Hugging Face 블로그: Welcome Qwen 4](https://huggingface.co/blog/qwen4)
+- [Tailscale 문서: Post-quantum cryptography](https://tailscale.com/docs/concepts/post-quantum-cryptography)
+- [Tailscale 블로그: PQC key exchange](https://tailscale.com/blog/pqc-key-exchange)
+- [GitHub: davidtemkin/declarelang](https://github.com/davidtemkin/declarelang)
+- [Declare 홈페이지](https://davidtemkin.github.io/declarelang/)
