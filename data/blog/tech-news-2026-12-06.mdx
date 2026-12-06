@@ -1,0 +1,142 @@
+---
+title: '오늘의 IT 소식: Go 라우트 핸들러를 넣은 Next.js 16.5, 7.0보다 최대 절반 빨라진 TypeScript 7.1 RC, 12월 7일부터 Grok Build가 되는 Cursor, 12월 9일 GitHub SSH 두 번째 브라운아웃'
+date: '2026-12-06'
+tags: ['IT-News', 'Next.js', 'Frontend', 'TypeScript', 'AI-Agent', 'Tools', 'GitHub', 'Security']
+draft: false
+summary: 'Next.js 16.5가 Turbopack 빌드 속도 개선, 배포 간 캐시 재사용, 실험적 Go 라우트 핸들러를 들고 나왔고, TypeScript 7.1 RC는 새 컴파일러 API와 함께 7.0 대비 큰 폭의 속도·메모리 개선을 보여 줍니다. Cursor는 12월 7일부터 Grok Build라는 이름으로 바뀌고, GitHub는 12월 9일 ssh-rsa 서명과 구형 키 교환을 일시 차단하는 두 번째 브라운아웃을 진행합니다.'
+---
+
+12월 첫 주말의 소식은 "매일 쓰는 도구가 조용히 바뀌는 주"라고 요약할 수 있습니다. 프레임워크와 컴파일러는 에이전트가 서버를 수십 개씩 띄우는 시대에 맞춰 빨라지고 가벼워졌고, 에디터는 이름이 바뀌며, 매일 치는 `git push`의 SSH 설정도 다음 주에 한 번 시험대에 오릅니다. 하나씩 살펴보겠습니다.
+
+> Next.js와 TypeScript는 각 공식 블로그, Grok Build는 Cursor 공식 포럼 공지, GitHub SSH 변경은 GitHub Changelog와 OpenSSH 공식 문서를 직접 확인해 썼습니다.
+
+## 1. Next.js 16.5: 콜드 컴파일 약 4배, 배포 간 캐시 재사용, 그리고 route.go
+
+**무엇인가요?**
+
+Vercel이 12월 2일 Next.js 16.5를 공개했습니다. 이번 릴리스의 주제는 "에이전트 시대의 빌드 도구"입니다. 개발자 한 명이 에이전트 여러 개로 같은 머신에서 Next.js 서버를 동시에 여럿 띄우는 상황을 전제로, Turbopack의 CPU 활용과 메모리·디스크 사용량을 손봤습니다.
+
+**핵심 내용**
+
+- **빌드 성능**: Vercel 대시보드(30코어, 60GB 머신) 기준으로 콜드 캐시 컴파일이 183초에서 44초로 약 4.2배 빨라졌고, 콜드 프로덕션 빌드 전체도 325초에서 159초로 절반 가까이 줄었습니다. 콜드 컴파일 최대 메모리는 24.1GB에서 15.0GB로 38% 줄었습니다. 에이전트는 보통 새 체크아웃에서 작업을 시작하므로 콜드 성능 개선이 특히 체감되는 부분입니다.
+- **배포 간 캐시 재사용**: 지금까지는 `'use cache: remote'`를 붙인 함수의 캐시 키에 배포 ID가 들어가 재배포할 때마다 캐시가 사실상 초기화됐습니다. 16.5부터는 Turbopack이 함수 본문, 의존하는 코드, 읽는 환경 변수를 분석해 키를 만들기 때문에, 관련 없는 페이지만 고쳐 재배포했다면 이전 배포의 캐시를 그대로 씁니다.
+- **빌드 중 번들 리포트**: `next build --analyze`로 프로덕션 빌드와 같은 컴파일 결과에서 번들 리포트를 바로 뽑을 수 있습니다. 두 번 컴파일할 필요가 없고, 리포트가 실제 배포물과 정확히 일치합니다.
+- **디스크 캐시 자동 정리**: 16.4에서 실험 기능이던 Turbopack 가비지 컬렉터가 기본값이 됐습니다. 캐시가 변경 횟수가 아니라 앱 크기에 비례해 자랍니다.
+- **링크 단위 공격적 프리페치**: `<Link prefetch="navigation">`을 쓰면 `await navigation()` 뒤로 미뤄 둔 콘텐츠까지 미리 받아 둡니다. "다음 글"처럼 클릭 확률이 높은 링크 하나에만 적용하기 좋습니다.
+- **CI 자동 업그레이드**: `npx next@canary upgrade --ci`를 실행하면 GitHub Actions 워크플로를 추가하는 PR이 만들어지고, 이후 매일 새 릴리스를 확인해 Codex나 Claude Code 같은 코딩 에이전트가 업그레이드 PR을 올립니다. 보안 권고만 받을지, 모든 안정 릴리스를 받을지 고를 수 있습니다.
+- **실험 기능 두 가지**: App Router 안에 `route.go` 파일을 두면 Turbopack이 네이티브 실행 파일로 컴파일해 해당 경로에 붙여 주는 Go 라우트 핸들러(Go 1.24 이상, `experimental.goRoutes`), 그리고 메모리 안전한 디코더와 seccomp 샌드박스로 신뢰할 수 없는 이미지를 처리하는 이미지 최적화 안전 모드(`experimental.imgOptSafeMode`)입니다.
+
+```go
+// app/api/hello/route.go  (next.config.ts에서 experimental.goRoutes 활성화 필요)
+package route
+
+import (
+    "fmt"
+    "net/http"
+)
+
+func GET(w http.ResponseWriter, r *http.Request) {
+    fmt.Fprintln(w, "Hello from Go!")
+}
+```
+
+**개발자에게 왜 중요한가요?**
+
+빌드 시간과 메모리는 CI 비용과 직결됩니다. 특히 빌드 컨테이너 메모리 한도 때문에 고생하던 팀이라면 업그레이드만으로 숨통이 트일 수 있습니다. Go 라우트 핸들러는 "이 엔드포인트 하나만 CPU를 많이 쓴다"는 상황에서 별도 서비스를 띄우지 않고 같은 저장소, 같은 라우팅 안에서 해결할 수 있다는 점이 흥미롭습니다.
+
+**주의점**
+
+배포 간 캐시 재사용은 Turbopack이 의존성을 끝까지 추적할 수 있을 때만 동작합니다. `process.env[name]`처럼 환경 변수를 동적으로 읽거나 `process.env` 전체를 함수에 넘기면 예전처럼 배포별 키로 돌아갑니다. 캐시 재사용 효과를 보고 싶다면 환경 변수를 정적으로 읽도록 정리해 두는 것이 좋습니다. Go 라우트와 이미지 안전 모드는 아직 실험 기능이니 프로덕션 도입은 이릅니다.
+
+## 2. TypeScript 7.1 RC: 새 컴파일러 API와 7.0 대비 최대 54% 빠른 타입 검사
+
+**무엇인가요?**
+
+TypeScript 팀이 12월 4일 TypeScript 7.1 RC를 공개했습니다. Go로 다시 쓴 네이티브 컴파일러 세대의 첫 마이너 업데이트로, 기능은 확정됐고 안정판은 2주 안에 나올 예정이라고 밝혔습니다.
+
+```bash
+npm install -D typescript@rc
+```
+
+**핵심 내용**
+
+- **성능**: 기본값인 타입 검사 스레드 4개, `--noEmit` 조건에서 7.0 대비 mui-docs는 19.1초에서 8.77초로 54% 줄었고, VS Code 저장소는 23%, Sentry는 27% 빨라졌습니다. 메모리도 대부분 27~49% 줄었습니다.
+- **컴파일러 API의 귀환**: `typescript/sync`, `typescript/async`, `typescript/ast`, `typescript/fs` 등으로 진입점이 나뉜 새 API가 들어왔습니다. 실제 작업은 Go 쪽에서 하기 때문에 `API`와 `Program` 객체는 가비지 컬렉션으로 정리되지 않으며, `using` 선언이나 명시적 dispose로 해제해야 합니다. 작은 변경 뒤 전체를 다시 만들지 않도록 스냅숏을 갱신하는 방식도 제공합니다.
+- **ES2026 정식 지원**: `--target es2026`, `--lib es2026`이 안정화됐습니다. `Array.fromAsync()`, `Math.sumPrecise()`, `Map`의 `getOrInsert` 계열, `Uint8Array`의 base64·hex 메서드 등이 포함됩니다.
+- **Content mapper**: Vue, Svelte, Astro, MDX 같은 도구가 파일 안에 묻힌 코드를 원본 위치 매핑과 함께 TypeScript에 넘길 수 있는 플러그인 지점이 생겼습니다. 커맨드라인에서는 `--runExternalCode`가, VS Code에서는 작업 영역 신뢰가 필요합니다.
+- **기타**: 임포트 속성(`type: "css"` 등)을 기준으로 와일드카드 모듈을 선언하는 기능, `import source` 구문, 브라우저와 WASI에서 도는 실험적 WebAssembly 빌드가 추가됐습니다.
+
+**개발자에게 왜 중요한가요?**
+
+7.0으로 옮기면서 컴파일러 API가 없어 typescript-eslint, 코드 생성기, 사내 codemod를 묶어 두던 팀이 많았습니다. 7.1 RC는 그 공백을 메우는 첫 버전이라 도구 작성자에게 특히 중요한 릴리스입니다. 대형 모노레포에서는 메모리 감소 덕분에 CI 러너 사양을 낮출 여지도 생깁니다.
+
+**주의점**
+
+두 가지 동작 변경이 있습니다. DOM 타입 생성 방식이 바뀌어 `lib.d.ts`에 기대던 코드가 새 오류를 낼 수 있고, 분배 조건부 타입의 분기 안에서 타입 매개변수를 더 좁게 취급하도록 바뀌어 기존에 통과하던 제네릭 코드가 오류를 낼 수 있습니다. 안정판이 나오기 전에 RC로 CI를 한 번 돌려 보는 것을 권합니다.
+
+## 3. Cursor, 12월 7일부터 Grok Build로: @Cursor 멘션이 @Build로 바뀝니다
+
+**무엇인가요?**
+
+Cursor가 11월 30일 공식 포럼을 통해 SpaceX 산하 AI 조직(SpaceXSI)의 코딩 제품군을 Grok Build라는 이름으로 합친다고 발표했습니다. Cursor 데스크톱 앱이 Grok Build 데스크톱 앱이 되고, 기존 Grok Build TUI가 짝을 이루는 터미널 제품이 됩니다.
+
+**핵심 내용**
+
+- **바로 영향이 있는 변경**: 12월 7일부터 Slack, GitHub, Linear, Jira 등 연동에서 `@Cursor` 대신 `@Build`로 호출해야 합니다. 커맨드라인이나 API에서 `agent`를 부르는 자동화는 그대로 동작한다고 합니다.
+- **새 Agents Window**: VS Code 내부 구조에 의존하지 않도록 다시 작성됐고, 더 빨리 뜨고 메모리를 덜 쓰며 반응이 약 3배 빠르다고 합니다. 수십~수백 개 에이전트를 병렬로 관리하는 것이 목표이며 현재 오픈 베타입니다.
+- **TUI·CLI**: Anthropic, Google, 오픈 모델 등 서드파티 모델을 터미널에서도 쓸 수 있고, 큰 작업을 수백 개 병렬 에이전트로 쪼개 하나의 보고서로 돌려주는 워크플로, 세션 간 기억, 에이전트 간 메시지 기능이 추가됩니다.
+- **이전 도구에서 넘어오기**: `/import-claude`로 Claude Code 설정을 가져오고, `/resume-claude`, `/resume-codex`로 이전 세션을 이어갈 수 있다고 합니다.
+- 기존 IDE 기능, 에이전트 세션, 서드파티 모델 지원은 유지됩니다.
+
+**개발자에게 왜 중요한가요?**
+
+팀이 PR 리뷰나 이슈 처리에 `@Cursor` 멘션을 쓰고 있다면 월요일부터 아무 반응이 없을 수 있습니다. 사내 위키, PR 템플릿, 봇 호출 규칙에 적힌 멘션 이름을 이번 주말에 점검해 두는 것이 좋습니다.
+
+**주의점**
+
+발표문에는 가격 변경, 전체 모델 목록, 확장 프로그램 호환성에 대한 설명이 없습니다. 포럼에는 업그레이드 뒤 에이전트 목록이 사라졌다는 문의 스레드도 올라와 있습니다. 회사 정책상 사용 도구의 소속이나 데이터 처리 주체를 관리해야 하는 팀이라면, 이름뿐 아니라 이용 약관과 데이터 처리 조건이 바뀌는지도 확인해야 합니다.
+
+## 4. GitHub SSH, 12월 9일 두 번째 브라운아웃: ssh-rsa와 구형 키 교환을 미리 점검하세요
+
+**무엇인가요?**
+
+GitHub는 9월에 SSH 보안 강화 일정을 예고했고, 그 두 번째 브라운아웃(일시 차단 시험)이 12월 9일로 잡혀 있습니다. 2027년 1월 13일에는 SHA-1을 쓰는 `ssh-rsa` 서명과 `diffie-hellman-group-exchange-sha256` 키 교환이 완전히 제거됩니다. 이번 주 국내외 개발자 커뮤니티에서도 GitHub SSH가 양자 내성 키 교환을 실제로 쓰고 있는지 확인하는 방법이 화제가 됐습니다.
+
+**핵심 내용**
+
+- **이미 적용된 변경**: 10월 14일부터 github.com에서 ML-KEM과 X25519를 합친 하이브리드 양자 내성 키 교환 `mlkem768x25519-sha256`이 켜졌고, 이후 업로드하는 RSA 키는 3072비트 이상이어야 합니다.
+- **영향 범위**: `git@github.com:`처럼 SSH로 접속하는 경우만 해당하고, `https://` 원격은 영향이 없습니다.
+- **기존 RSA 키**: 새로 만들 필요는 없고 클라이언트가 SHA-2 서명(`rsa-sha2-256`/`rsa-sha2-512`)을 쓰면 됩니다. OpenSSH 7.2p1, libssh2 1.11.0, PuTTY 0.82, Go SSH 0.16.0, JSch 0.1.66(mwiede 포크) 이상이 이를 지원합니다. 업그레이드할 수 없는 오래된 소프트웨어라면 Ed25519나 ECDSA 키로 바꾸면 됩니다.
+- **OpenSSH 쪽 기본값**: OpenSSH 10.0부터 `mlkem768x25519-sha256`이 기본 키 교환이고, 10.1부터는 양자 내성이 아닌 키 교환으로 연결되면 경고를 띄웁니다.
+
+아래 명령으로 지금 내 환경이 어떤 키 교환과 인증 키를 쓰는지 확인할 수 있습니다.
+
+```bash
+# 협상된 키 교환 확인 (mlkem 또는 sntrup이 보이면 양자 내성 하이브리드)
+ssh -v -o ControlPath=none -T git@github.com 2>&1 | grep "kex: algorithm"
+
+# 서버가 받아들인 인증 키 종류 확인
+ssh -v -o ControlPath=none -T git@github.com 2>&1 | grep "Server accepts key"
+```
+
+**개발자에게 왜 중요한가요?**
+
+개인 노트북은 대부분 최신 OpenSSH라 문제가 없겠지만, 오래된 CI 이미지, 배포 서버에 박혀 있는 디플로이 키, JSch 같은 Java SSH 라이브러리를 쓰는 빌드 도구, Electron 앱에 번들한 구형 libssh2처럼 눈에 잘 띄지 않는 곳이 문제입니다. 브라운아웃 당일 갑자기 `git clone`이 실패하는 파이프라인이 있다면 원인이 바로 이것일 가능성이 큽니다.
+
+**주의점**
+
+일부 개발자는 Ed25519 대신 RSA-3072나 ECDSA P-384로 인증 키를 바꾸자고 제안하지만, GitHub 공식 권장은 여전히 Ed25519입니다. 인증 키에는 아직 양자 내성 옵션이 없고, 당장 실질적인 위험은 키 교환 쪽(지금 녹화해 두고 나중에 복호화하는 공격)에 있다는 점을 기억해 두면 판단에 도움이 됩니다. 또 `~/.ssh/config`에 `KexAlgorithms`를 직접 고정하면 나중에 기본값이 더 좋아져도 따라가지 못하므로, 꼭 필요할 때만 설정하는 편이 낫습니다.
+
+## 마무리
+
+오늘의 한 줄은 "도구가 사람보다 에이전트를 먼저 생각하기 시작했다"입니다. Next.js는 에이전트가 새 체크아웃에서 빌드하는 상황을 기준으로 성능을 쟀고, TypeScript는 도구가 컴파일러를 붙잡고 쓰는 API를 다시 열었고, Cursor는 이름까지 바꾸며 수백 개 병렬 에이전트를 내세웠습니다. 그 사이에서 사람이 챙겨야 할 몫은 여전히 멘션 이름 하나, SSH 키 하나 같은 작은 설정이라는 점도 함께 기억해 둘 만합니다.
+
+## 참고 자료
+
+- [Next.js 블로그: Next.js 16.5](https://nextjs.org/blog/next-16-5)
+- [TypeScript 블로그: Announcing TypeScript 7.1 RC](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1-rc)
+- [Cursor 포럼: Cursor is now Grok Build](https://forum.cursor.com/t/cursor-is-now-grok-build/179623)
+- [GeekNews: Cursor가 이제 Grok Build가 됩니다](https://news.hada.io/topic?id=38215)
+- [GitHub Changelog: Security improvements for SSH](https://github.blog/changelog/2026-09-22-security-improvements-for-ssh)
+- [OpenSSH: Post-Quantum Cryptography](https://www.openssh.org/pq.html)
+- [GeekNews: GitHub SSH에서 양자내성 키 교환을 확인하는 법](https://news.hada.io/topic?id=38402)
