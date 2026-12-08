@@ -1,0 +1,147 @@
+---
+title: '오늘의 IT 소식: CVSS 10.0을 받은 pnpm 전역 가상 스토어 경로 조작 취약점, AI 에이전트에게 진짜 키를 주지 않는 AWS Credential Daemon, AI 기업의 암호 연구 제한을 검토하는 NSA, Kubernetes에서 직접 돌리는 서버리스 Postgres Peat'
+date: '2026-12-08'
+tags: ['IT-News', 'Security', 'Supply-Chain', 'npm', 'Node.js', 'AWS', 'AI-Agent', 'AI', 'Database', 'Open-Source']
+draft: false
+summary: 'pnpm 12.x의 전역 가상 스토어에서 악성 의존성이 스토어 밖에 파일을 쓸 수 있는 취약점이 CVE로 등록되며 CVSS 10.0을 받았습니다. AWS는 AI 코딩 에이전트가 평문 자격 증명을 읽지 못하게 하는 오픈 소스 데몬 credsd를 공개했고, NSA는 AI 기업의 암호 연구를 제한하는 방안을 검토 중이라는 보도가 나왔습니다. Neon 스토리지 엔진을 Kubernetes에서 직접 운영하는 포크 Peat도 소개합니다.'
+---
+
+월요일 아침 소식은 "로컬 개발 환경의 신뢰 경계"라는 주제로 묶어 봤습니다. 패키지 매니저가 만든 경로 하나, `~/.aws` 폴더의 평문 파일 하나가 에이전트 시대에는 그대로 공격 표면이 됩니다. 여기에 지난주부터 이어진 암호 이슈의 새 국면과, 자체 인프라에서 DB 브랜치를 쓰고 싶은 사람에게 반가운 오픈 소스 하나를 더했습니다.
+
+> pnpm 취약점은 CVE 집계 페이지와 보안 업체 분석 글, AWS Credential Daemon은 AWS 보안 블로그 원문, Peat는 GitHub README 원문을 직접 확인했습니다. NSA 관련 내용은 Reuters 원문을 직접 열지 못해, 이를 정리한 GeekNews 요약을 바탕으로 쓰고 익명 소식통 보도라는 점을 분명히 밝혀 둡니다.
+
+## 1. pnpm 전역 가상 스토어 경로 조작 취약점(CVE-2026-145650), CVSS 10.0
+
+**무엇인가요?**
+
+pnpm 12.x의 전역 가상 스토어(global virtual store) 기능에서 악성 의존성이 스토어 바깥에 파일을 쓸 수 있는 경로 조작 취약점입니다. 수정판인 12.10.0은 이미 10월 6일에 나왔고 pnpm 저장소의 보안 권고(GHSA-jg5c-8mvg-5wph)도 11월 20일에 공개됐지만, 12월 6일 CVE로 정식 등록되면서 CVSS 10.0이라는 점수가 붙어 주목받고 있습니다. 12월 7일에는 GitHub에 개념 증명(PoC) 코드도 올라왔다고 합니다.
+
+**핵심 내용**
+
+- **영향 버전**: pnpm 12.0.0 이상 12.10.0 미만입니다. 최신 12.x는 영향이 없습니다.
+- **발동 조건**: 전역 가상 스토어가 켜져 있어야 합니다(`enableGlobalVirtualStore: true` 또는 `virtualStoreType: global`). 기본값은 꺼져 있습니다.
+- **원리**: 의존성 매니페스트의 버전 문자열을 검증 없이 스토어 내부 경로를 만드는 데 썼습니다. 조작된 버전 문자열로 경로를 벗어나 git 훅이나 셸 프로필 같은 파일을 덮어쓰면 코드 실행으로 이어질 수 있습니다.
+- **어떤 설치가 위험한가**: 의존성을 새로 해석하는 경우입니다. `pnpm add`, `pnpm update`, 그리고 lockfile이 없거나 오래된 상태의 `pnpm install`이 해당합니다. 검토된 lockfile로 frozen 설치를 하면 이미 검사가 있던 경로를 타서 해당하지 않습니다.
+- **현재 상황**: CISA의 실제 악용 목록(KEV)에는 없고, 확인된 공격 사례도 아직 보고되지 않았습니다.
+
+**개발자에게 왜 중요한가요?**
+
+기본값이 꺼져 있어 "우리는 상관없다"고 넘기기 쉽지만, 전역 가상 스토어는 디스크와 설치 시간을 아끼려고 모노레포나 CI 캐시에서 일부러 켜는 경우가 많습니다. 그리고 이번 취약점은 설치 스크립트를 막아 둬도 소용이 없는 종류입니다. 패키지를 실행하지 않아도 pnpm이 파일을 배치하는 단계에서 이미 쓰기가 일어나기 때문입니다. 점검은 다음 정도면 충분합니다.
+
+```bash
+# 개발 머신, CI 러너, 컨테이너 이미지마다 확인
+pnpm --version
+pnpm config get enableGlobalVirtualStore
+pnpm config get virtualStoreType
+
+# package.json의 packageManager 필드도 함께 확인
+grep packageManager package.json
+```
+
+**주의점**
+
+`package.json`의 `packageManager` 고정값, Dockerfile, CI 설정 파일에 남아 있는 옛 버전을 놓치기 쉽습니다. 로컬은 올렸는데 CI 이미지는 그대로인 경우가 가장 흔하니, 버전 문자열을 전부 검색해 보는 것을 권합니다.
+
+## 2. AWS Credential Daemon(credsd): AI 에이전트가 `~/.aws` 평문 키를 보지 못하게
+
+**무엇인가요?**
+
+AWS가 12월 4일(현지 시각) 보안 블로그에서 오픈 소스 데몬 AWS Credential Daemon, 줄여서 credsd의 프리뷰를 공개했습니다. 라이선스는 Apache 2.0입니다. 출발점은 단순한 문제의식입니다. 내 계정으로 실행되는 AI 코딩 에이전트는 내 권한을 그대로 물려받고, 운영체제의 파일 권한으로는 나와 에이전트를 구분할 방법이 없다는 것입니다.
+
+**핵심 내용**
+
+- **평문 파일 제거**: 리프레시 토큰, 서명 키, 정적 IAM 액세스 키를 macOS는 키체인, Linux는 TPM 2.0이 보관하는 키로 암호화해 둡니다. 파일을 복사해 가도 쓸 수 없습니다.
+- **짧은 세션만 발급**: 호출한 프로세스에는 만료되는 임시 자격 증명만 내줍니다. 장기 키는 데몬 밖으로 나가지 않습니다.
+- **로컬 감사 로그**: 자격 증명을 요청한 프로세스의 uid, PID, 실행 파일 경로를 기록합니다.
+- **기존 도구와의 연결**: AWS CLI는 프로필 설정으로 데몬을 쓰고, SDK는 프리뷰 기간에는 `credential_process`를 거쳐 연결합니다.
+- **Strands Box 연동**: 에이전트를 Strands Box 샌드박스에서 돌리면, 외부로 나가는 게이트웨이가 credsd에서 세션을 받아 요청에 서명합니다. 에이전트 자신은 가짜 자리표시 키만 보게 됩니다. GitHub 토큰도 같은 방식으로 게이트웨이에서 주입할 수 있습니다.
+- **권한 축소**: 발급 시점에 범위를 좁히는 정책을 붙여, 세션 권한을 원래 역할보다 더 좁게 만들 수 있습니다.
+
+기본 사용 흐름은 AWS CLI를 업데이트한 뒤 다음처럼 시작합니다.
+
+```bash
+# 데몬 설치 (Linux에서는 시스템 서비스로 설치되어 sudo 필요)
+aws configure credential-daemon install
+
+# 로그인 세션을 데몬에 저장하고, 평문 세션 캐시는 삭제
+aws login --profile dev
+```
+
+**개발자에게 왜 중요한가요?**
+
+Claude Code, Codex, Cursor 같은 에이전트에게 터미널을 맡기는 순간, 홈 디렉터리의 자격 증명 파일은 에이전트가 읽을 수 있는 평범한 텍스트가 됩니다. 프롬프트 인젝션 한 번이면 그 키가 어디로든 나갈 수 있습니다. credsd는 "에이전트가 키를 아예 모르게 한다"는 방향으로 이 문제를 구조적으로 풉니다. AWS를 쓰지 않더라도 OAuth 토큰, JWT, 서드파티 API 키도 봉인할 수 있다고 하니 같은 설계를 참고할 만합니다.
+
+**주의점**
+
+- 아직 프리뷰이며 macOS와 Linux만 지원합니다. Linux에서는 TPM이 없으면 설치가 실패하고, 관리자가 명시적으로 파일 백엔드를 고를 때만 예외적으로 동작합니다.
+- `aws sso login` 지원과 일괄 마이그레이션 명령은 아직 예정 단계입니다.
+- `~/.aws/credentials`나 셸 프로필에 남은 평문 키가 있으면 그쪽이 우선 적용되고 에이전트도 그대로 읽을 수 있습니다. 옮긴 뒤에는 반드시 지우고 키를 교체해야 합니다.
+- 로컬 로그만으로는 CloudTrail에서 사람과 에이전트의 행동을 확실히 구분할 수 없습니다. 에이전트 전용 IAM 역할을 따로 두는 것을 AWS도 권장합니다.
+
+## 3. NSA, AI 기업의 암호 연구를 제한하는 방안 검토 (Reuters 보도)
+
+**무엇인가요?**
+
+Reuters가 12월 6일, 익명 소식통 두 명을 인용해 미국 NSA가 AI 기업의 암호 연구에 폭넓은 제한을 거는 방안을 검토하고 있다고 보도했습니다. 지난주 NSA의 양자 내성 암호 즉시 전환 권고, 그리고 주말의 Anthropic·OpenAI 공동 성명으로 이어진 흐름의 다음 단계입니다.
+
+**핵심 내용**
+
+- **검토 중인 선택지**(보도 기준): 민감한 암호 연구를 하는 AI 기업 직원에게 정부 보안 인가를 요구하는 방안, 상용 AI 사용자가 암호 알고리즘의 약점을 찾지 못하도록 막는 방안, AI로 얻은 중요한 암호 해독 결과를 NSA가 먼저 검토하는 방안이 거론됩니다.
+- **확인되지 않은 부분**: 이것이 구속력 있는 규정이 될지, 어느 기관이 집행할지, 적용 범위가 어디까지인지는 Reuters도 확인하지 못했다고 밝혔습니다.
+- **이미 멈춘 연구**: 소식통에 따르면 Google, OpenAI, Anthropic이 NSA 요청에 따라 AI 기반 암호 연구를 이미 중단했습니다. NSA, Anthropic, Google은 즉각 답하지 않았고 OpenAI는 논평을 거부했습니다.
+- **비판**: 해외 AI 기업은 제약 없이 같은 연구를 할 수 있으니 실효성이 없다는 지적, 미국 기업에서 일하는 외국 국적 암호학자의 접근이 막힐 수 있다는 우려가 함께 보도됐습니다. 실현된다면 1990년대 강한 암호 수출 규제 이후 가장 강력한 미국의 암호 관련 제한이 될 것이라는 평가도 있습니다.
+
+**개발자에게 왜 중요한가요?**
+
+"상용 AI 사용자가 암호 약점을 찾지 못하게 한다"는 선택지는 결국 우리가 쓰는 모델 API의 사용 정책과 안전장치로 내려옵니다. 실제로 두 회사는 공동 성명에서 이미 내부·공개 모델 모두에 관련 제한을 걸었다고 밝혔습니다. 보안 연구, 암호 라이브러리 리뷰, CTF 문제 풀이처럼 정상적인 용도에서도 거절 응답이 늘어날 수 있다는 점은 미리 알아 두면 좋습니다.
+
+**주의점**
+
+모두 익명 소식통 기반 보도이고 확정된 정책이 아닙니다. 다만 규제 논의와 별개로 할 일은 그대로입니다. 지난주부터 반복해 온 이야기지만, 우리 서비스의 TLS·JWT·SSH·코드 서명에 쓰이는 알고리즘 목록을 정리하고 양자 내성 암호로 옮길 경로를 확인해 두는 것이 가장 확실한 대비입니다.
+
+## 4. Peat: Kubernetes에서 직접 운영하는 서버리스 Postgres, Neon 포크
+
+**무엇인가요?**
+
+Peat는 Zabaca가 공개한 Neon의 오픈 소스 포크입니다. Neon의 스토리지 엔진을 그대로 살리고, 여기에 이를 설치·운영하는 Kubernetes 오퍼레이터를 더했습니다. Neon 공개 저장소가 2025년 이후 새 PostgreSQL 버전을 받아들이지 않자, PostgreSQL 18과 19를 지원하려고 포크했다고 설명합니다.
+
+**핵심 내용**
+
+- **스케일 투 제로**: 컴퓨트와 스토리지가 분리돼 있어, 쓰지 않는 DB는 데이터를 유지한 채 멈췄다가 다음 연결 때 다시 깨어납니다.
+- **카피 온 라이트 브랜치**: 데이터 전체를 복사하지 않고 DB 브랜치를 만들어 테스트 환경을 빠르게 띄울 수 있습니다.
+- **시점 복구**: 기본 7일 범위 안의 어느 시점으로든 복구하거나 브랜치를 만들 수 있습니다.
+- **오퍼레이터 방식**: `Platform` 리소스를 선언하면 오퍼레이터가 스토리지, 연결 프록시, DB 생성, 버전 업그레이드, 읽기 전용 복제본까지 관리합니다.
+- **라이선스와 상태**: Neon 코드는 Apache 2.0, 포함된 Postgres 소스는 PostgreSQL 라이선스를 따릅니다. 아직 알파(`v1alpha1`)지만 Zabaca의 실제 운영 DB가 이 위에서 돌고 있다고 합니다. Neon이나 Databricks와는 무관한 프로젝트입니다.
+
+README에 실린 비교 수치는 Peat 자체가 아니라, 같은 장비에서 기존 CloudNativePG와 ZFS 조합을 Neon 스토리지 엔진과 비교한 결과입니다. 브랜치 생성은 16초 대 3초 미만, 복구는 20초 이상 대 약 1초였다고 합니다.
+
+로컬에서 맛보기로 돌려 보려면 Docker, kind, kubectl, Bun, psql이 필요합니다.
+
+```bash
+git clone --depth 1 --branch release-2026-11-28.1 https://github.com/Zabaca/peat
+peat/control/examples/try-it.sh
+```
+
+**개발자에게 왜 중요한가요?**
+
+PR마다 DB 브랜치를 하나씩 붙이는 워크플로는 매니지드 Neon이나 Supabase 브랜치 기능으로 익숙해졌지만, 데이터를 외부 서비스에 둘 수 없는 팀에게는 그림의 떡이었습니다. Peat는 같은 경험을 자체 클러스터 안으로 가져올 수 있는 선택지입니다. AI 에이전트가 실험할 일회용 DB를 수시로 만들고 버리는 용도에도 잘 맞습니다.
+
+**주의점**
+
+알파 단계라 API 리소스 형식이 바뀔 수 있고, 업스트림 Neon과 갈라진 만큼 앞으로의 유지 보수는 Zabaca에 달려 있습니다. 운영 도입 전에는 백업과 장애 복구 시나리오를 따로 검증하는 것이 좋습니다.
+
+## 마무리
+
+오늘 소식을 관통하는 질문은 "이 경계 안에 무엇을 믿고 들여보내는가"입니다. pnpm은 의존성이 정한 버전 문자열을 믿었다가 스토어 밖까지 길을 열어 줬고, AWS는 에이전트를 믿지 않는 것을 기본값으로 삼았습니다. 코드를 쓰는 주체가 사람에서 에이전트로 넓어지는 만큼, 로컬 개발 환경도 이제 서버만큼 신중하게 경계를 그어야 할 때입니다.
+
+## 참고 자료
+
+- [CVE.now: CVE-2026-145650 pnpm path traversal in global virtual store](https://cve.now/CVE-2026-145650)
+- [Safeguard: pnpm CVE-2026-145650 path traversal, exposure check and fix](https://safeguard.sh/resources/blog/pnpm-cve-2026-145650-path-traversal-global-virtual-store)
+- [AWS Security Blog: Introducing AWS Credential Daemon](https://aws.amazon.com/blogs/security/introducing-aws-credential-daemon/)
+- [GitHub: aws/credential-daemon](https://github.com/aws/credential-daemon)
+- [GeekNews: AWS, AI 에이전트를 위한 로컬 자격 증명 데몬 공개](https://news.hada.io/topic?id=38502)
+- [Reuters: US NSA weighing restrictions on AI-powered cryptography work](https://www.reuters.com/world/us-nsa-weighing-restrictions-ai-powered-cryptography-work-2026-12-06/)
+- [GeekNews: NSA, AI 기반 암호학 연구 제한 검토](https://news.hada.io/topic?id=38511)
+- [GitHub: Zabaca/peat](https://github.com/Zabaca/peat)
+- [GeekNews: Peat - Kubernetes에서 직접 운영하는 서버리스 Postgres, Neon 포크](https://news.hada.io/topic?id=38499)
