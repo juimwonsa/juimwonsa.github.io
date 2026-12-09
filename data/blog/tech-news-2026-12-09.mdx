@@ -1,0 +1,147 @@
+---
+title: '오늘의 IT 소식: CI 봇 계정을 통해 털린 HashiCorp 릴리스 서명 키, 1월 5일부터 만료 토큰만 받는 새 GitHub 앱, 2027년 오르는 Cloudflare R2 저장 요금, GitHub SHA-256 저장소 공개 미리보기'
+date: '2026-12-09'
+tags: ['IT-News', 'Security', 'Supply-Chain', 'CI-CD', 'GitHub', 'OAuth', 'Cloudflare', 'Tools']
+draft: false
+summary: 'HashiCorp의 GitHub 봇 계정 두 개가 탈취돼 12개 저장소의 CI 비밀 값과 릴리스 서명 자격 증명이 유출된 것으로 보입니다. GitHub는 1월 5일부터 새로 등록하는 GitHub 앱과 OAuth 앱에 만료형 사용자 토큰만 허용하고, Cloudflare는 R2 Standard 저장 요금을 올립니다. GitHub의 SHA-256 Git 저장소 공개 미리보기도 함께 정리합니다.'
+---
+
+수요일 아침 소식은 "내가 믿고 받아 쓰는 것들"이라는 주제로 묶었습니다. 매일 자동으로 내려받는 Terraform 프로바이더, 한 번 발급하면 잊고 지내던 OAuth 토큰, 싸다고 생각하고 쌓아 둔 오브젝트 스토리지, 그리고 Git 커밋 해시 자체까지, 당연하다고 여기던 전제가 하나씩 바뀌고 있습니다.
+
+> HashiCorp 사고는 HashiCorp 공식 보안 게시판(HCSEC-2026-64) 원문을 직접 열지 못해, 게시판 내용을 인용한 StepSecurity·Orca Security·Phoenix Security 분석을 교차 확인해 썼습니다. 12월 8일 기준 내용이라 이후 바뀔 수 있습니다. Cloudflare R2는 Cloudflare 공식 변경 기록을 직접 확인했고, GitHub 두 소식은 GitHub 변경 기록 원문 대신 이를 정리한 기사들을 바탕으로 썼습니다.
+
+## 1. HashiCorp CI 침해: 봇 계정 두 개로 12개 저장소의 비밀 값과 릴리스 서명 자격 증명 유출
+
+**무엇인가요?**
+
+12월 5일(토) HashiCorp GitHub 조직의 장기 토큰을 쓰는 봇 계정 두 개가 탈취됐습니다. 공격자는 이 계정으로 Vault, Consul, Packer, 개발자 포털, 그리고 AWS·Google·Azure 공식 Terraform 프로바이더 등 12개 저장소에 새 브랜치를 만들고, CI 비밀 값을 빼내는 워크플로를 밀어 넣었습니다. 12월 7일 Aikido Security가 먼저 공개했고, HashiCorp도 같은 날 보안 게시판 HCSEC-2026-64를 냈습니다. CVE는 부여되지 않았습니다.
+
+**핵심 내용**
+
+- **유출된 것(연구자 분석 기준)**: 운영·스테이징 릴리스 서명 키와 HashiCorp 내부 서명 서비스 자격 증명, Artifactory 토큰, Terraform Registry 동기화 토큰, 여러 GitHub 토큰, 개발자 포털용 Vercel 토큰 등이 거론됩니다. HashiCorp 게시판 자체는 구체적인 자격 증명 목록을 밝히지 않았습니다.
+- **수법**: 워크플로가 비밀 값을 인코딩한 뒤 공개 Actions 로그에 출력해서, GitHub의 비밀 값 마스킹을 우회했습니다. 약 80분 동안 페이로드를 여섯 번 바꿔 가며 시도했다는 분석도 있습니다.
+- **현재 상태**: HashiCorp는 이미 배포된 릴리스가 오염된 증거는 없다고 밝혔고, 조사가 끝날 때까지 새 릴리스를 제한했습니다. 빌드·서명·배포에 쓰이는 자격 증명은 아직 교체 중이라 완료가 확인되지 않았습니다. 내부 CI Vault 접근 시도는 막혔다고 합니다.
+
+**개발자에게 왜 중요한가요?**
+
+서명 키가 새어 나갔다면 "서명이 유효하다"는 사실만으로는 안전을 보장할 수 없습니다. 공격자가 정상 서명이 붙은 가짜 바이너리를 만들 수 있기 때문입니다. HashiCorp와 분석 업체들이 공통으로 권하는 조치는 버전 고정과 자동 업그레이드 중단입니다.
+
+```bash
+# 12월 5일 이전 체크섬이 기록된 lock 파일을 커밋해 두고
+git add .terraform.lock.hcl
+
+# CI에서는 lock 파일을 바꾸지 못하게
+terraform init -lockfile=readonly
+
+# 당분간 피할 것
+# terraform init -upgrade
+```
+
+Dependabot이나 Renovate가 HashiCorp 프로바이더·이미지를 올리는 규칙이 있다면 잠시 멈추고, Vault·Consul 컨테이너는 태그 대신 다이제스트로 고정하는 편이 좋습니다.
+
+**주의할 점**
+
+이번 사고는 HashiCorp만의 문제가 아닙니다. 쓰기 권한이 넓은 개인 접근 토큰을 봇 계정에 붙여 두고, 아무 브랜치에서나 비밀 값을 읽을 수 있는 워크플로 구조라면 누구에게나 일어날 수 있습니다. 비밀 값을 보호된 브랜치 전용 environment로 묶고, 봇 PAT를 GitHub 앱으로 바꾸고, 기본 브랜치가 아닌 곳의 워크플로 변경에 알림을 거는 것만으로도 피해 범위가 크게 줄어듭니다.
+
+## 2. GitHub, 2027년 1월 5일부터 새 GitHub 앱·OAuth 앱은 만료형 사용자 토큰만
+
+**무엇인가요?**
+
+GitHub가 12월 4일 변경 기록에서, 2027년 1월 5일 이후 새로 등록하는 GitHub 앱과 OAuth 앱은 만료형 사용자 액세스 토큰만 받을 수 있다고 공지했습니다. 지금까지는 앱을 등록할 때 토큰 만료를 끌 수 있었는데, 그 선택지가 사라집니다. GitHub.com과 GHE.com이 대상입니다.
+
+**핵심 내용**
+
+- **액세스 토큰**: 8시간 뒤 만료됩니다(`expires_in` 28800초).
+- **리프레시 토큰**: 약 6개월 유효하며 일회용입니다. 한 번 쓰면 그 리프레시 토큰과 이전 액세스 토큰이 함께 무효가 됩니다.
+- **기존 앱**: 영향이 없습니다. 1월 5일 이전에 발급된 토큰도 그대로 동작합니다. 기존 GitHub 앱은 선택 기능에서 만료를 직접 켤 수 있지만, 켜더라도 이미 발급된 토큰이 소급해서 만료되지는 않습니다.
+
+**개발자에게 왜 중요한가요?**
+
+"GitHub로 로그인"을 붙인 사내 도구나 Electron 앱을 새로 만들 계획이라면 리프레시 흐름을 처음부터 구현해야 합니다. 토큰을 한 번 저장해 두고 계속 쓰는 방식은 8시간 뒤에 깨집니다.
+
+```ts
+// 401을 받으면 한 번만 갱신을 시도하고, 실패하면 다시 로그인으로
+async function refreshGitHubToken(refreshToken: string) {
+  const res = await fetch('https://github.com/login/oauth/access_token', {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+    body: new URLSearchParams({
+      client_id: process.env.GH_CLIENT_ID!,
+      client_secret: process.env.GH_CLIENT_SECRET!,
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    }),
+  })
+  const data = await res.json()
+  // 새 refresh_token으로 반드시 교체 저장 (이전 것은 이미 무효)
+  return data
+}
+```
+
+**주의할 점**
+
+리프레시 토큰이 일회용이라서, 여러 워커나 여러 창이 같은 토큰으로 동시에 갱신하면 먼저 갱신한 쪽만 살아남고 나머지는 모두 로그아웃됩니다. 갱신은 한 곳에서만 하도록 잠금을 두고, 리프레시 토큰은 암호화해 보관하며 로그나 에러 리포트에 남지 않게 해야 합니다. Electron 앱이라면 OS 키체인을 쓰는 `safeStorage` 같은 저장소가 어울립니다.
+
+## 3. Cloudflare R2, 2027년부터 Standard 저장 요금 약 23% 인상
+
+**무엇인가요?**
+
+Cloudflare가 12월 8일 변경 기록에서 R2 Standard 스토리지 요금을 GB-월당 0.015달러에서 0.0185달러로 올린다고 발표했습니다. GeekNews에도 소개되며 화제가 됐는데, Cloudflare는 하드웨어 비용 상승을 이유로 들면서 무료 송신(egress)은 유지한다고 강조했습니다.
+
+**핵심 내용**
+
+- **새 종량제 구독**: 2027년 1월 1일 이후 가입하거나 다시 가입하면 처음부터 새 요금이 적용됩니다.
+- **기존 종량제 구독**: 2027년 3월 15일까지 기존 요금을 유지하고, 그 뒤 새 요금으로 바뀝니다.
+- **계약 고객**: 계약 갱신 때까지 기존 요금을 유지합니다.
+- **그대로인 것**: 송신 무료, Infrequent Access 저장 요금(GB-월당 0.01달러), Class A·B 작업 요금, Infrequent Access 조회 요금은 바뀌지 않습니다.
+- **새 옵션**: 100Gbps 단위의 전용 링크 예약 대역폭과 공유 네트워크의 상향된 대역폭 한도를 영업팀을 통해 계약할 수 있습니다. 기존 계정의 기본 한도(업로드·다운로드 각 100Gbps)는 바뀌지 않습니다.
+
+**개발자에게 왜 중요한가요?**
+
+이미지·첨부 파일·백업을 R2에 쌓아 두는 서비스라면 저장 용량에 비례해 비용이 오릅니다. 반대로 R2를 고른 가장 큰 이유가 송신 무료였다면 그 장점은 그대로입니다. 3월 15일 전까지 버킷별 용량을 확인해, 자주 읽지 않는 데이터는 Infrequent Access로 옮기는 수명 주기 규칙을 검토해 볼 만합니다. 다만 Infrequent Access에는 조회 요금이 붙으니 접근 패턴을 먼저 확인하세요.
+
+## 4. GitHub, SHA-256 Git 저장소 공개 미리보기
+
+**무엇인가요?**
+
+GitHub가 12월 3일 SHA-256 해시를 쓰는 Git 저장소를 공개 미리보기로 열었습니다. 웹 화면이나 API로 새 저장소를 만들 때 해시 알고리즘을 SHA-1과 SHA-256 중에서 고를 수 있습니다. 기본값은 여전히 SHA-1이고, GitHub CLI와 GitHub Desktop에는 아직 이 선택지가 없습니다.
+
+**핵심 내용**
+
+- **되돌릴 수 없음**: 알고리즘은 저장소를 만들 때 정해지며 나중에 바꿀 수 없습니다. 기존 SHA-1 저장소를 그 자리에서 변환하는 방법도 없어서, 새 저장소를 만들어 옮겨야 합니다.
+- **호환성**: 클론과 포크는 원본의 알고리즘을 따르고, 알고리즘이 다른 저장소끼리는 직접 push나 pull을 할 수 없습니다.
+- **Git 버전**: SHA-256 저장소는 Git 2.30 이상, 빈 SHA-256 저장소를 클론하려면 Git 2.41 이상이 필요하다고 합니다.
+
+**개발자에게 왜 중요한가요?**
+
+당장 옮길 이유는 크지 않지만, Git 3.0에서 새 저장소의 기본값을 SHA-256으로 바꾸는 계획이 있어 언젠가는 마주칠 변화입니다. 지금 점검할 것은 내 코드가 커밋 해시를 40자로 가정하고 있지 않은지입니다. SHA-256 객체 ID는 64자입니다.
+
+```bash
+# 로컬에서 미리 실험해 보기
+git init --object-format=sha256 sha256-test
+cd sha256-test
+git rev-parse --show-object-format   # sha256
+
+# 코드에서 이런 가정을 찾아보세요
+grep -rnE "\[0-9a-f\]\{40\}|length === 40|slice\(0, ?40\)" src/
+```
+
+웹훅 핸들러, 배포 스크립트, 커밋 해시를 DB 컬럼에 저장하는 코드(예: 길이 40으로 고정된 컬럼)가 대표적인 점검 대상입니다.
+
+## 마무리
+
+오늘 소식을 한 줄로 줄이면 "기본값이 나를 지켜 주던 시절은 끝나 가고 있다"입니다. 자동 업그레이드, 만료되지 않는 토큰, 40자 해시처럼 편하게 기대던 기본값을 하나씩 의식적으로 다시 고르는 것이 이번 주 할 일입니다.
+
+## 참고 자료
+
+- [Six Payloads in 80 Minutes: How the HashiCorp CI Attacker Adapted (StepSecurity)](https://www.stepsecurity.io/blog/hashicorp-ci-bot-compromise-timeline)
+- [HashiCorp GitHub Breach Reportedly Exposes Production Signing Keys (Orca Security)](https://orca.security/resources/blog/hashicorp-github-breach-reportedly-exposes-production-signing-keys-threatening-terraform-and-vault-supply-chain/)
+- [HashiCorp CI/CD Breach, HCSEC-2026-64 (Phoenix Security)](https://phoenix.security/hashicorp-ci-breach-hcsec-2026-64-release-signing-keys-stolen/)
+- [HCSEC-2026-64 - Security Update Regarding HashiCorp CI Systems (HashiCorp Discuss)](https://discuss.hashicorp.com/t/hcsec-2026-64-security-update-regarding-hashicorp-ci-systems/78844)
+- [New GitHub Apps and OAuth apps require expiring user tokens (GitHub Changelog)](https://github.blog/changelog/2026-12-04-require-expiring-user-tokens-for-new-github-apps-and-oauth-apps-ga-ga/)
+- [GitHub Will Require Expiring User Tokens for All New GitHub Apps and OAuth Apps (vinish.dev)](https://vinish.dev/github-apps-oauth-apps-require-expiring-user-tokens)
+- [Updates to R2 pricing in 2027 (Cloudflare Changelog)](https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/)
+- [2027년 R2 요금 변경 (GeekNews)](https://news.hada.io/topic?id=38622)
+- [SHA-256 Git repositories are now in public preview (GitHub Changelog)](https://blog.github.com/changelog/2026-12-03-sha-256-git-repositories-are-now-in-public-preview/)
+- [GitHub SHA-256 repositories public preview (SecurityOnline)](https://securityonline.info/github-sha-256-repositories-public-preview/)
+- [Git hash function transition (git-scm.com)](https://git-scm.com/docs/hash-function-transition)
