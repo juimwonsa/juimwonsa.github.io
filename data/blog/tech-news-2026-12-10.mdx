@@ -1,0 +1,140 @@
+---
+title: '오늘의 IT 소식: 17개 취약점을 고친 Node.js 12월 보안 릴리스, 패치 하루 만에 공격받는 ASP.NET 취약점 NemesIIS, 서드파티 코딩 에이전트에서 쓰는 Gemini 4, 암호 공격 연구를 막은 Claude 이용 정책'
+date: '2026-12-10'
+tags: ['IT-News', 'Security', 'Node.js', 'Backend', 'AI-Agent', 'AI', 'Chrome']
+draft: false
+summary: 'Node.js가 22·24·26 라인에서 17개 취약점(High 4개)을 고친 12월 보안 릴리스를 냈고, 클래식 ASP.NET의 원격 코드 실행 취약점 NemesIIS는 패치 다음 날부터 실제 공격이 관측되고 있습니다. Google AI Ultra 구독자는 30일 시범으로 OpenCode, Amp 등 외부 코딩 에이전트에서 Gemini 4를 쓸 수 있게 됐고, Anthropic은 Claude로 암호 공격 기법을 개발하는 것을 금지했습니다.'
+---
+
+목요일 아침 소식은 "업데이트를 미룰 수 없는 한 주"로 묶었습니다. 지난주 예고됐던 Node.js 보안 릴리스가 실제로 나왔고, Microsoft 패치가 나온 지 하루 만에 대규모 공격이 시작된 IIS 서버 취약점도 있습니다. 여기에 AI 코딩 도구를 고르는 선택지가 넓어지는 소식과, 반대로 AI로 할 수 있는 연구의 범위를 좁히는 정책 변화가 함께 나왔습니다.
+
+> Node.js는 공식 보안 공지를, Gemini 소식은 Google 공식 블로그를, Claude 이용 정책은 Anthropic 이용 정책 원문을 직접 확인했습니다. NemesIIS는 Microsoft 보안 업데이트 가이드 원문 대신 Huntress와 Field Effect의 분석을 교차 확인해 썼으며, 12월 9일 기준 내용이라 이후 바뀔 수 있습니다.
+
+## 1. Node.js 12월 보안 릴리스: 22·24·26 라인에서 17개 취약점 수정
+
+**무엇인가요?**
+
+12월 5일 글에서 예고를 전해 드린 Node.js 보안 릴리스가 12월 9일(현지 시간) 나왔습니다. 수정 버전은 **v22.24.0, v24.24.0, v26.15.0**이며, 모두 17개 취약점(High 4, Medium 12, Low 1)을 고쳤습니다. 의존성인 llhttp, OpenSSL, undici, zstd도 함께 올라갔습니다. 20.x와 25.x 등 지원이 끝난 라인은 수정되지 않습니다.
+
+**핵심 내용**
+
+High 등급 네 개는 다음과 같습니다.
+
+- **CVE-2026-143941**: HTTP/2에서 `respondWithFD()`로 응답 중인 스트림을 클라이언트가 리셋하면 use-after-free가 일어나, 인증 없이 원격에서 서버를 죽일 수 있습니다.
+- **CVE-2026-143942**: TLS 재협상 과정에서 클라이언트가 신뢰할 수 없는 인증서로 바꿔도 `socket.authorized`가 계속 true로 남습니다.
+- **CVE-2026-143943**: 대괄호로 감싼 IPv6 주소에 대해 IP SAN 검사를 건너뛰어, DNS 이름용 인증서로 IPv6 엔드포인트를 인증할 수 있습니다. 앞서 고친 취약점의 불완전 수정입니다.
+- **CVE-2026-143948**: `Proc-Type`/`DEK-Info` 헤더가 붙은 PEM 공개 키를 넘기면 OpenSSL이 암호 입력을 기다리며 이벤트 루프가 멈춥니다.
+
+Medium 등급에는 mTLS 관련 문제가 유독 많습니다. SNI 컨텍스트에 `ca: []`를 주면 기본 CA를 물려받거나, `crl`만 설정한 SNI 컨텍스트가 무시돼 폐기된 인증서가 통과하거나, 세션 재개로 다른 호스트의 신뢰 정책을 우회하는 식입니다. 11월 릴리스에서 고친 HTTP/2·프록시 관련 취약점 세 건의 불완전 수정도 다시 포함됐습니다.
+
+**개발자에게 왜 중요한가요?**
+
+HTTP/2 서버를 직접 띄우거나, mTLS로 내부 서비스 간 인증을 하거나, SNI별로 다른 인증서 정책을 쓰는 Node.js 서비스라면 해당 사항이 많습니다. 원격에서 프로세스를 죽이는 취약점은 공격 난도가 낮으니 우선순위를 높게 두는 편이 좋습니다.
+
+```bash
+node --version   # v22.24.0 / v24.24.0 / v26.15.0 이상인지 확인
+
+# nvm 사용 시
+nvm install 22.24.0 --reinstall-packages-from=22.23.5
+nvm alias default 22.24.0
+```
+
+**주의할 점**
+
+- 한 달 사이에 "지난 수정이 불완전했다"는 CVE가 여러 건 나왔습니다. 11월 패치를 적용했다고 안심할 수 없습니다.
+- 배포 직후에는 NodeSource, Docker 공식 이미지, 배포판 패키지가 아직 이전 빌드를 주는 경우가 있다고 합니다. Docker를 쓴다면 정확한 버전 태그로 고정하고 `--pull`로 다시 빌드한 뒤, 실행 중인 프로세스가 새 바이너리로 재시작됐는지 확인하세요.
+- Electron 앱은 Electron 자체 릴리스를 통해 Node.js 패치가 들어오므로, 사용하는 Electron 버전의 업데이트 소식을 따로 챙겨야 합니다.
+
+## 2. NemesIIS(CVE-2026-142748): 패치 다음 날부터 공격받는 클래식 ASP.NET 원격 코드 실행
+
+**무엇인가요?**
+
+.NET Framework 위의 클래식 ASP.NET(System.Web)에서 인증 없이 원격 코드를 실행할 수 있는 취약점입니다. CVSS 9.8이고, 별명은 NemesIIS입니다. 레거시 경로 처리와 쿠키 없는 세션 URL 처리의 논리 결함이 이어지면서, 페이지 동적 컴파일 단계에 공격자 코드가 끼어들어 IIS 작업자 프로세스(w3wp.exe) 권한으로 실행됩니다.
+
+**핵심 내용**
+
+- **일정**: 12월 2일 Searchlight Cyber 연구원이 제보했고, Microsoft는 12월 8일 .NET Framework 보안 업데이트로 고쳤습니다. 같은 날 원인 분석과 기본 PoC가 공개됐고, 12월 9일에는 여러 보안 업체가 실제 공격을 관측했습니다.
+- **영향 범위**: Windows Server 2012~2025에서 .NET Framework 3.5, 4.6.2~4.8.1로 돌아가는 클래식 ASP.NET 앱입니다. 표준 web.config 기본값에서 레거시 경로 처리가 켜져 있어 조건을 맞추기 쉽다고 합니다. **ASP.NET Core는 영향이 없습니다.**
+- **공격 양상**: Huntress는 수백 개 조직의 서버 500여 대에서 공격을 확인했다고 업데이트했습니다. 초기에는 `whoami` 같은 정찰 명령이 대부분이었지만, 이후 채굴기, 원격 제어 도구, 권한 상승 도구, 설정 파일 속 클라우드 키 탐색까지 이어졌다는 보고가 나왔습니다.
+
+**개발자에게 왜 중요한가요?**
+
+React나 Node.js를 주로 쓰더라도, 회사에 오래된 ASP.NET 관리 페이지나 사내 포털이 하나쯤 IIS 위에 남아 있는 경우가 많습니다. 이런 서버는 "잘 돌아가니 건드리지 않는" 영역이라 패치가 늦기 쉽고, 거기서 빠져나간 클라우드 키나 DB 접속 정보가 다른 서비스로 번질 수 있습니다.
+
+**주의할 점**
+
+- Windows 누적 업데이트만으로는 고쳐지지 않습니다. **.NET Framework 보안 업데이트**가 따로 설치됐는지 확인하고, 재부팅까지 해야 적용됩니다.
+- 같은 날 누적 업데이트로 고쳐진 HTTP.sys 취약점(CVE-2026-145705)은 ASP.NET machineKey 유출과 연결될 수 있어 함께 패치하는 것이 권장됩니다.
+- 이미 의심 흔적(w3wp.exe가 cmd.exe나 vbc.exe를 띄운 기록 등)이 있다면, 앱 풀이 읽을 수 있던 비밀 값과 machineKey를 모두 교체해야 합니다.
+
+## 3. Google AI Ultra 구독으로 OpenCode, Amp 등 외부 코딩 에이전트에서 Gemini 4 사용 (30일 시범)
+
+**무엇인가요?**
+
+Google이 12월 9일, 개인 Google AI Ultra 구독자가 자사 도구가 아닌 외부 코딩 에이전트에서도 구독에 포함된 Gemini 모델을 쓸 수 있는 시범 프로그램을 시작했습니다. 기간은 2027년 1월 9일까지 30일이며, 반응에 따라 연장하거나 파트너를 늘릴 수 있다고 밝혔습니다.
+
+**핵심 내용**
+
+- **지원 앱**: Amp, Vercel의 fx, Hermes Agent, omp, OpenClaw, OpenCode, Pi.
+- **모델**: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, Gemini 3.5 Flash-Lite.
+- **대상**: 개인 @gmail.com 계정의 Ultra 구독자와 가족 요금제 관리자만 해당됩니다. 가족 그룹 구성원, AI Pro/Plus, Workspace·교육용·Ultra for Business 계정은 제외됩니다.
+- **한도**: 외부 앱용 월간 사용량이 별도로 주어져 Antigravity나 Gemini 앱 한도를 깎지 않습니다. 구체적인 양은 공개되지 않았고, 다 쓰면 Gemini API 키를 연결하거나 Ultra에 포함된 월간 API 크레딧을 쓰면 됩니다.
+- **연결 방식**: 각 앱의 모델 제공자 설정에서 Google AI Ultra 요금제 항목을 고르면 브라우저 로그인 창이 열립니다. 부여되는 권한은 추론 전용이라 Gmail, Drive, API 키 등에는 접근하지 않습니다.
+
+**개발자에게 왜 중요한가요?**
+
+지금까지 구독형 AI 요금제는 대체로 해당 회사의 앱 안에서만 쓸 수 있었고, 구독 로그인을 외부 도구에 재사용하다 계정이 막히는 일도 있었습니다. 이번 시범은 구독 회사가 공식적으로 외부 에이전트 연결 통로를 연 사례입니다. 이미 Ultra를 쓰고 있다면 익숙한 오픈소스 에이전트에서 추가 비용 없이 Gemini 4를 비교해 볼 기회입니다.
+
+**주의할 점**
+
+- Google은 업무용이나 상업용 코드에는 유료 Gemini API 키를 쓰라고 안내합니다. 회사 코드베이스에서 개인 구독으로 연결하는 것은 피하는 편이 안전합니다.
+- 공식 목록에 없는 앱에 Antigravity 로그인을 재사용하거나 비공식 플러그인을 쓰는 것은 여전히 약관 위반입니다.
+- 시범 기간 이후 조건은 정해지지 않았으니, 작업 흐름을 이 연결에 완전히 묶어 두지는 않는 것이 좋습니다.
+
+## 4. Claude 이용 정책에 "암호 공격 개발 금지" 추가, Chrome은 3월 15일부터 P-256 CA를 불신
+
+**무엇인가요?**
+
+Anthropic이 12월 8일부터 시행되는 이용 정책에 "암호 공격을 개발하지 말 것" 항목을 새로 넣었습니다. 널리 쓰이는 암호를 깨는 새롭거나 개선된 방법, 그리고 그 암호가 기대는 수학 문제를 푸는 새 기법을 Claude로 개발하는 것을 금지합니다. 지난주 Anthropic·OpenAI 공동 성명과 NSA 권고로 이어진 암호 관련 흐름의 후속 조치입니다.
+
+**핵심 내용**
+
+- **허용되는 것**: 정책 원문은 공개된 연구를 배우고 가르치고 설명하는 일, 암호를 사용하거나 구현하는 일, 새 암호 체계를 설계하는 일, 무관한 수학 연구는 막지 않는다고 명시합니다. 보도에 따르면 암호 구현의 결함을 찾거나 오래된 암호 스위트를 고치는 일도 허용 범위로 설명됐습니다.
+- **적용 범위**: 보도에 따르면 보안 연구자용 검증 프로그램 가입자도 예외가 아닙니다. Anthropic은 정당한 요청이 잘못 거절될 수 있다고 인정하고 이를 줄여 가겠다고 밝혔습니다.
+- **반응**: 연구자들 사이에서는 실제 공격자는 막지 못하고 정당한 연구만 어렵게 만든다는 비판도 나옵니다.
+
+같은 흐름에서 Google은 12월 3일, **2027년 3월 15일부터 Chrome이 ECDSA P-256 키를 쓰는 인증 기관(CA)을 더 이상 신뢰하지 않겠다**고 발표했습니다. 인증서 체인에 P-256 CA 키가 들어 있는 사이트는 그날부터 Chrome에서 전체 화면 경고가 뜹니다.
+
+**개발자에게 왜 중요한가요?**
+
+일반적인 앱 개발에서 Claude에게 "JWT 서명 알고리즘을 바꿔 줘", "TLS 설정을 점검해 줘" 같은 요청을 하는 것은 정책상 문제가 없습니다. 다만 보안 업무에서 암호 관련 질문이 예전보다 더 자주 거절될 수 있다는 점은 알아 두는 것이 좋습니다.
+
+Chrome 변경은 훨씬 직접적입니다. 우리 사이트의 인증서가 어느 CA 체인을 거치는지 지금 확인해 두어야 3월에 갑자기 경고 화면을 만나지 않습니다.
+
+```bash
+# 사이트 인증서 체인의 각 인증서 공개 키 알고리즘 확인
+openssl s_client -connect example.com:443 -showcerts </dev/null 2>/dev/null \
+  | grep -E "s:|i:|a:PKEY"
+```
+
+**주의할 점**
+
+- Google 공지는 루트와 중간 CA 중 정확히 어디까지 해당하는지, 어떤 CA가 영향을 받는지 목록을 밝히지 않았습니다. 사용하는 CA나 호스팅 업체의 안내를 직접 확인하세요.
+- Google은 서버 자체의 키도 P-256에서 옮기고, 키 교환에는 하이브리드 ML-KEM(X25519MLKEM768)을 쓰라고 권합니다.
+
+## 마무리
+
+오늘 소식을 한 줄로 줄이면 "패치와 공격 사이의 간격이 하루로 줄었다"입니다. Node.js 릴리스도, NemesIIS 패치도, 3월의 Chrome 인증서 변경도 "다음 정기 점검 때 하자"로 미루기에는 남은 시간이 너무 짧습니다.
+
+## 참고 자료
+
+- [Wednesday, December 9, 2026 Security Releases (Node.js)](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)
+- [Node.js December 2026 Security Release: Check and Patch (ComputingForGeeks)](https://computingforgeeks.com/nodejs-cve-2026-143941/)
+- [Exploitation of NemesIIS (CVE-2026-142748) Targets IIS Servers Running ASP.NET (Huntress)](https://www.huntress.com/blog/nemesiis-exploitation-iis-aspnet)
+- [Mass exploitation of NemesIIS (CVE-2026-142748) against IIS servers (Field Effect)](https://fieldeffect.com/blog/mass-exploitation-nemesiis-cve-2026-142748)
+- [Use your Google AI Ultra plan in eligible coding agents (Google)](https://blog.google/innovation-and-ai/technology/developers-tools/google-ai-ultra-eligible-coding-agents/)
+- [Usage Policy (Anthropic)](https://www.anthropic.com/legal/aup)
+- [Anthropic forbids Claude from being used to conjure hostile math (The Register)](https://www.theregister.com/ai-and-ml/2026/12/08/anthropic-forbids-claude-from-being-used-to-conjure-hostile-math/5315434)
+- [Anthropic Bans Use of Claude AI to Develop New Attacks on Widely Used Cryptography (The Hacker News)](https://thehackernews.com/2026/12/anthropic-bans-use-of-claude-ai-to.html)
+- [Keeping HTTPS connections safe in Chrome (Google)](https://blog.google/security/keeping-https-connections-safe-in-chrome/)
+- [Chrome's March 2027 certificate change puts some website operators on a deadline (Help Net Security)](https://helpnetsecurity.com/2026/12/04/google-chrome-ca-trust-changes)
