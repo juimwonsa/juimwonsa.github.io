@@ -1,0 +1,167 @@
+---
+title: '오늘의 IT 소식: 패치 없이 공개된 orjson 치명적 취약점, ESM 전용으로 절반 가벼워진 Hono 5.0, SwiftPM이 기본값이 된 React Native 0.89, Proton의 오픈소스 코딩 에이전트 Lumo Code'
+date: '2026-12-11'
+tags: ['IT-News', 'Security', 'Supply-Chain', 'Python', 'Backend', 'Node.js', 'TypeScript', 'React-Native', 'Frontend', 'AI-Agent', 'MCP', 'Open-Source']
+draft: false
+summary: 'Trail of Bits와 OpenAI가 하루 800만 회 내려받는 Python JSON 라이브러리 orjson의 코드 실행·캐시 오염 취약점을 수정판 없이 공개했고, Hono 5.0은 CommonJS 빌드와 런타임 어댑터를 덜어 내 설치 크기를 절반 가까이 줄였습니다. React Native 0.89는 새 프로젝트의 iOS 의존성 관리를 Swift Package Manager로 바꿨고, Proton은 GPLv3 터미널 코딩 에이전트 Lumo Code를 내놓았습니다.'
+---
+
+금요일 아침 소식은 "의존성을 다시 들여다보는 날"로 묶었습니다. 관리자가 응답하지 않아 고쳐지지 않은 채 공개된 인기 라이브러리의 취약점이 있고, 반대로 과감하게 무게를 덜어 낸 프레임워크 메이저 릴리스도 있습니다. 여기에 모바일 빌드 방식이 바뀌는 React Native 릴리스와, 프라이버시를 내세운 새 코딩 에이전트가 더해졌습니다.
+
+> orjson은 Trail of Bits 공식 블로그, React Native는 공식 릴리스 블로그, Lumo Code는 GitHub README를 직접 확인했습니다. Hono 5.0은 GitHub 릴리스 노트를 옮겨 둔 NewReleases 페이지로 확인했으니, 업그레이드 전에는 공식 마이그레이션 가이드를 꼭 함께 보세요.
+
+## 1. orjson: 수정 버전 없이 공개된 코드 실행·캐시 오염 취약점
+
+**무엇인가요?**
+
+orjson은 Rust로 작성된 빠른 Python JSON 라이브러리로, FastAPI 같은 웹 프레임워크와 각종 SDK가 성능을 위해 널리 씁니다. Trail of Bits와 OpenAI가 각자 독립적으로 이 라이브러리에서 치명적인 취약점을 찾았고, 두 곳 모두 실제 코드 실행까지 시연했습니다. 관리자가 넉 달 넘게 제대로 응답하지 않으면서 결국 12월 10일, **수정된 공식 릴리스가 없는 상태로** 내용이 공개됐습니다.
+
+**핵심 내용**
+
+- **직렬화 중 코드 실행**: 신뢰할 수 없는 데이터를 직렬화하는 과정에서 임의 코드 실행이 가능하다고 합니다. 함수 수준의 세부 내용은 공개 글에 나오지 않았습니다.
+- **역직렬화 캐시 오염**: 파싱 속도를 높이려고 키·값을 캐시하는데, 여기에 쓰이는 해시 함수가 약합니다. 공격자가 JSON 키 이름을 일부라도 조절할 수 있으면 한 번의 호출 안에서 키를 위조할 수 있고, 캐시가 호출 사이에 유지되기 때문에 **같은 워커에서 처리되는 다른 사용자의 요청**까지 영향을 받을 수 있습니다. 글에서는 정상 서명된 JWT의 특정 클레임이 orjson에서는 관리자 권한 클레임으로 읽히는 예시를 보여 줍니다.
+- **CVE**: OpenAI CNA가 3개(CVE-2026-111182, 111186, 111189), CERT 쪽에서 2개(CVE-2026-120505, 120506)를 배정했습니다.
+- **영향 버전**: 최신인 3.13.0, 3.12.x와 3.11.x 전체, 그리고 최소 3.10.6까지입니다. 그보다 오래된 버전도 안전하다는 보장이 없어 **다운그레이드는 해결책이 아닙니다.**
+- **규모**: 직접 의존하는 패키지가 약 3,000개, 간접 의존까지 약 17,000개이고 하루 다운로드가 약 800만 회입니다.
+
+**개발자에게 왜 중요한가요?**
+
+본인이 orjson을 직접 쓰지 않아도 웹 프레임워크, LLM SDK, 로깅 라이브러리를 통해 간접적으로 설치돼 있을 가능성이 높습니다. 특히 외부에서 들어온 JSON을 파싱한 결과로 권한을 판단하는 서비스라면 캐시 오염 문제가 곧바로 권한 상승으로 이어질 수 있습니다. 먼저 어디서 끌려 들어오는지부터 확인하세요.
+
+```bash
+# uv 프로젝트
+uv tree --frozen --invert --package orjson
+
+# pip 환경
+python3 -m pip show orjson | grep "Required-by: "
+```
+
+권장 순서는 표준 라이브러리 `json`이나 `pydantic_core`로 옮기는 것이고, 당장 어렵다면 Trail of Bits가 만든 임시 포크 `meteorjson`을 쓰는 것입니다. API가 orjson 3.13과 같아서 import만 바꾸면 됩니다.
+
+```python
+# 기존: import orjson
+import meteorjson as orjson
+```
+
+```bash
+uv add meteorjson
+uv remove orjson
+```
+
+**주의할 점**
+
+- meteorjson은 **2027년 5월 31일까지만** 보안 수정을 약속한 한시적 포크입니다. 이후 유지 여부는 정해지지 않았으니, 표준 라이브러리 등으로 옮기는 계획을 함께 세워야 합니다.
+- 다른 패키지가 여전히 orjson을 요구한다면 `meteorjson[orjson]` 호환 심을 쓸 수 있지만, 원본 패키지를 자동으로 지워 주지는 않습니다. uv라면 `pyproject.toml`의 `[tool.uv]`에 `exclude-dependencies = ["orjson"]`을 추가하고 동기화한 뒤 실제로 빠졌는지 확인하라고 안내합니다. 이 심은 여러 상황에서 실패할 수 있다고도 적혀 있습니다.
+- 이번 일은 "인기 있는 라이브러리 = 관리가 잘 되는 라이브러리"가 아니라는 점을 다시 보여 줍니다. 핵심 의존성의 관리자 응답성도 공급망 위험 평가에 넣어 두는 편이 좋습니다.
+
+## 2. Hono 5.0: ESM 전용, 어댑터 분리로 설치 크기 46% 감소
+
+**무엇인가요?**
+
+Cloudflare Workers, Bun, Deno, Node.js 등 여러 런타임에서 돌아가는 TypeScript 웹 프레임워크 Hono가 메이저 버전 5.0을 냈습니다. 오래된 API를 걷어 내고, 패키지를 가볍게 만들고, 코딩 에이전트가 앱을 다루기 쉽도록 도구를 정비한 것이 이번 릴리스의 큰 줄기입니다.
+
+**핵심 내용**
+
+- **ESM 전용**: CommonJS 빌드가 빠졌고 **Node.js 22.12 이상**이 필요합니다. 이 버전부터는 Node가 `require()`로 ES 모듈을 불러올 수 있어서 `require('hono')`도 계속 동작합니다. TypeScript는 `moduleResolution`을 `bundler`, `node16`, `nodenext` 중 하나로 맞춰야 합니다.
+- **런타임 어댑터 분리**: `hono/aws-lambda`, `hono/bun`, `hono/cloudflare-workers`, `hono/vercel` 등이 `@hono/aws-lambda`처럼 별도 패키지로 나갔습니다. 이 패키지들은 v4.13.9 이상에서도 동작하니 메이저 업그레이드 전에 먼저 옮겨 둘 수 있습니다. `hono/cloudflare-pages`는 대체 없이 제거됐습니다.
+- **크기**: 설치 크기가 1.32MB에서 0.71MB로 46%, 파일 수는 45% 줄었습니다.
+- **동작 변경**: `c.req.json()`의 반환 타입이 `any`에서 `unknown`이 됐고, `c.json()`은 직렬화할 수 없는 값에 `TypeError`를 던집니다. 서명된 쿠키는 서명에 쿠키 이름이 포함되도록 바뀌어 **v4에서 서명한 쿠키는 v5에서 검증에 실패**합니다.
+- **새 기능(실험적)**: `hono/handler`의 `defineHandler()`는 Standard Schema를 따르는 Zod, Valibot, ArkType 등으로 요청과 응답을 검증합니다. Hono JSX에는 Signals가 들어왔습니다.
+- **에이전트용 도구**: Hono CLI 1.0이 함께 나왔습니다. 개발 서버를 띄우지 않고 앱을 직접 불러와 요청을 보내고 결과를 JSON으로 돌려주며, `npx @hono/cli agent-init`을 실행하면 사용법을 `AGENTS.md`에 적어 줍니다.
+
+```ts
+import { Hono } from 'hono'
+import { defineHandler } from 'hono/handler'
+
+const app = new Hono()
+app.get('/ping', defineHandler(() => ({ pong: true })))
+
+// v5에서는 unknown이므로 타입을 지정하거나 validator를 거칩니다
+app.post('/echo', async (c) => {
+  const body = await c.req.json<{ message: string }>()
+  return c.json({ message: body.message })
+})
+```
+
+**개발자에게 왜 중요한가요?**
+
+Node.js 백엔드나 서버리스 함수에 Hono를 쓰고 있다면 import 경로와 TypeScript 설정, 쿠키 처리까지 손볼 곳이 꽤 있습니다. 특히 서명 쿠키로 세션을 유지하는 서비스는 배포 직후 기존 사용자가 모두 로그아웃될 수 있으니 미리 알려 두는 편이 좋습니다. 반대로 Claude Code나 Codex 같은 에이전트에게 API 작업을 맡기는 팀이라면, 에이전트가 개발 서버를 띄웠다가 다른 프로젝트 서버까지 꺼 버리는 문제를 줄여 주는 Hono CLI가 반가울 만합니다.
+
+**주의할 점**
+
+- Hono v4는 **2027년 4월 말까지** 보안 수정만 받습니다.
+- 라우터의 와일드카드 규칙도 정리돼, `/files/*/:name?`처럼 와일드카드 뒤에 선택 파라미터가 오는 패턴은 더 이상 지원되지 않습니다.
+- 업그레이드 전에 공식 마이그레이션 가이드에서 제거된 API(`app.fire()`, `app.mount()` 등) 목록을 확인하세요.
+
+## 3. React Native 0.89: Swift Package Manager가 새 프로젝트 기본값으로
+
+**무엇인가요?**
+
+12월 9일 React Native 0.89가 나왔습니다. 10월 0.88 소식 때 "0.89에서 SwiftPM을 기본값으로 바꿀 계획"이라고 전해 드렸는데, 예고대로 새 프로젝트는 이제 CocoaPods 대신 Swift Package Manager로 iOS 네이티브 의존성을 관리합니다. Expo에서는 SDK 59에 들어갑니다.
+
+**핵심 내용**
+
+- **SwiftPM 기본값**: macOS에서 Community CLI로 `init`하면 `pod install` 단계 없이 SwiftPM으로 구성됩니다. `run-ios`, `build-ios`는 빌드 전에 Swift 패키지를 동기화합니다. CocoaPods를 계속 쓰려면 `init`에 `--skip-spm`을 붙이면 되고, 기존 앱은 직접 전환하기 전까지 CocoaPods에 그대로 남습니다.
+- **웹 표준 전역 API**: `structuredClone`과 `DOMException`이 전역으로 들어왔습니다. `Date`, `Map`, `Set`, 순환 참조를 보존해 복사합니다. 다만 transfer는 지원하지 않습니다.
+- **Shared Animation Backend 기본 활성화**: `useNativeDriver: true`로 크기, 위치, margin, padding 같은 레이아웃 속성도 애니메이션할 수 있게 됐습니다.
+- **`useAppState` 훅**: 앱이 포그라운드인지 백그라운드인지를 상태로 받아 렌더링에 쓸 수 있습니다.
+- **DevTools**: Network 패널이 WebSocket 이벤트를 기록하고, React DevTools 8에는 Suspense 패널이 생겼습니다.
+
+```tsx
+import { useAppState } from 'react-native'
+
+function Balance({ amount }: { amount: string }) {
+  const appState = useAppState()
+  // 앱 전환 화면에 잔액이 노출되지 않도록 가립니다
+  return <Text>{appState === 'active' ? amount : '••••'}</Text>
+}
+```
+
+**개발자에게 왜 중요한가요?**
+
+CocoaPods와 Ruby 환경 때문에 iOS 빌드를 맞추느라 고생했던 팀에게는 큰 변화입니다. 반면 사용하는 네이티브 라이브러리가 아직 SwiftPM을 지원하지 않는다면 전환을 서두를 필요는 없습니다. React로 웹과 앱을 같이 만드는 개발자라면 `structuredClone`처럼 웹에서 쓰던 API를 폴리필 없이 쓸 수 있게 된 점도 반갑습니다.
+
+**주의할 점**
+
+- 이미 SwiftPM을 쓰던 0.88 앱은 `@react-native/community-cli-plugin`을 `devDependencies`에 같은 버전으로 추가한 뒤 `react-native spm update`를 실행하고, Xcode에서 빌드 폴더를 한 번 정리해야 첫 빌드가 실패하지 않는다고 합니다. 이 플러그인은 이제 자동으로 감지되지 않습니다.
+- iOS의 레거시 `RCTNativeAnimatedModule`이 제거됐습니다. 이를 참조하는 애니메이션 라이브러리는 업데이트가 필요합니다.
+- `TextInput`의 `blurOnSubmit`이 제거됐으니 `submitBehavior`로 바꿔야 하고, Android `targetSdk`는 37입니다. 0.86.x는 지원이 끝났습니다.
+
+## 4. Lumo Code: Proton의 GPLv3 터미널 코딩 에이전트
+
+**무엇인가요?**
+
+암호화 메일로 알려진 스위스 회사 Proton이 12월 10일 터미널 기반 코딩 에이전트 Lumo Code와, 자사 AI 서비스 Lumo를 외부 앱에서 쓸 수 있는 Lumo API를 함께 발표했습니다. Lumo Code는 GPLv3 오픈소스이고 macOS, Linux, Windows를 지원하며 무료로 쓸 수 있습니다.
+
+**핵심 내용**
+
+- **모델 선택**: 기본은 Proton 인프라에서 도는 Lumo 모델이고, OpenAI 호환 엔드포인트라면 OpenAI, OpenRouter, Ollama, LM Studio 등도 연결할 수 있습니다. 로컬 모델을 쓰면 완전히 오프라인으로도 돌릴 수 있습니다.
+- **프라이버시 모드**: `/privacy on`을 켜면 이메일, 전화번호, 카드 번호, 키, 직접 지정한 단어를 요청이 컴퓨터를 떠나기 전에 자리표시자로 바꿨다가 응답에서 되돌립니다.
+- **검토 화면**: 세션 중 바뀐 내용을 diff로 보고 줄 단위 코멘트를 남겨 에이전트에게 다시 고치게 할 수 있습니다.
+- **검증 가능한 기록**: 세션마다 해시 체인으로 묶고 서명한 기록을 남기며, `lumo verify`로 확인할 수 있습니다.
+- **확장**: MCP 서버(GitHub, Jira, Slack, Sentry 등), 스킬, 훅, 플러그인을 지원합니다. CI에서는 `LUMO_API_KEY`를 설정하고 `lumo -p`로 비대화형 실행을 할 수 있습니다.
+- **Lumo API**: OpenAI 호환이라 base URL, API 키, 모델 이름만 바꾸면 기존 코드에서 쓸 수 있습니다. 상위 유료 요금제에 월 API 크레딧이 포함됩니다.
+
+**개발자에게 왜 중요한가요?**
+
+회사 정책상 소스 코드를 외부 AI에 보내기 어려운 환경이라면, 로컬 모델과 붙여 쓸 수 있는 오픈소스 에이전트가 하나 더 생긴 셈입니다. 프라이버시 모드나 서명된 작업 기록처럼 "에이전트가 무엇을 보냈고 무엇을 했는지"를 남기는 기능은 다른 도구들도 따라갈 만한 방향입니다.
+
+**주의할 점**
+
+- 기본 모델 Lumo Max는 중국 Z.ai의 GLM-5.3을 기반으로 한다고 The New Stack이 전했습니다. Proton은 Claude Code 등과 비교한 벤치마크를 공개하지 않았습니다.
+- Proton은 추론 중에는 서버에 평문이 잠시 존재한다고 인정했고, 기밀 컴퓨팅이 아니라 접근 통제와 모니터링으로 보호한다고 설명합니다. 외부 모델을 연결하면 해당 제공사의 데이터 정책이 적용됩니다.
+- 저장소는 GPLv3로 공개됐지만, Proton 내부 Rust 크레이트에 의존하고 있어 **현재는 소스에서 직접 빌드할 수 없습니다.** 설치는 설치 스크립트로만 가능합니다.
+
+## 마무리
+
+오늘 소식을 한 줄로 줄이면 "내 프로젝트가 무엇에 기대고 있는지 아는 것이 곧 보안이고 생산성"입니다. orjson은 모르는 사이 깔려 있던 의존성이 문제였고, Hono와 React Native는 의존성을 덜어 내거나 바꾸는 쪽으로 움직였으며, Lumo Code는 에이전트가 무엇을 바깥으로 보내는지 직접 통제하자는 제안입니다.
+
+## 참고 자료
+
+- [Unpatched critical vulnerabilities in orjson (Trail of Bits)](https://blog.trailofbits.com/2026/12/10/unpatched-critical-vulnerabilities-in-orjson/)
+- [orjson의 패치되지 않은 심각한 취약점 (GeekNews)](https://news.hada.io/topic?id=38762)
+- [Hono v5.0.0 릴리스 노트 (NewReleases)](https://newreleases.io/project/github/honojs/hono/release/v5.0.0)
+- [Hono Migration Guide (GitHub)](https://github.com/honojs/hono/blob/main/docs/MIGRATION.md)
+- [React Native 0.89 - Swift Package Manager by Default (React Native)](https://reactnative.dev/blog/2026/12/09/react-native-0.89)
+- [ProtonLumo/lumo-code (GitHub)](https://github.com/ProtonLumo/lumo-code)
+- [Proton takes on Claude Code with Lumo Code (The New Stack)](https://thenewstack.io/proton-lumo-code-privacy/)
